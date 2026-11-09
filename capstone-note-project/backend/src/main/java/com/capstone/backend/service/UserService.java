@@ -1,7 +1,12 @@
 package com.capstone.backend.service;
 
 import com.capstone.backend.dto.SignUpRequestDto;
+import com.capstone.backend.dto.UserProfileResponseDto;
+import com.capstone.backend.entity.Friend;
+import com.capstone.backend.entity.FriendStatus;
 import com.capstone.backend.entity.User;
+import com.capstone.backend.repository.FriendRepository;
+import com.capstone.backend.repository.NoteRepository;
 import com.capstone.backend.repository.UserRepository;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -13,6 +18,8 @@ import org.springframework.stereotype.Service;
 public class UserService {
 
     private final UserRepository userRepository;
+    private final FriendRepository friendRepository;
+    private final NoteRepository noteRepository;
     private final PasswordEncoder passwordEncoder;
 
     public void create(@Valid SignUpRequestDto signUpRequestDto) {
@@ -120,5 +127,57 @@ public class UserService {
                                 "사용자를 찾을 수 없습니다."
                         )
                 );
+    }
+    
+    // 프로필 조회
+    public UserProfileResponseDto getUserProfile(Long loginUserId, Long targetUserId) {
+
+        // 본인 프로필 조회 차단
+        if (loginUserId.equals(targetUserId)) {
+            throw new IllegalArgumentException(
+                    "본인의 프로필은 이 경로로 조회할 수 없습니다."
+            );
+        }
+
+        // 현재 로그인 사용자와 조회 대상 사용자의 친구 관계 확인
+        Friend friend = friendRepository.findRelationBetweenUsers(loginUserId, targetUserId)
+                                        .orElseThrow(() -> new IllegalArgumentException(
+                                                "친구만 프로필을 조회할 수 있습니다."
+                                        )
+                                    );
+
+        // 친구 요청 승인까지 완료된 관계인지 확인
+        if (friend.getStatus() != FriendStatus.ACCEPTED) {
+            throw new IllegalArgumentException(
+                    "친구만 프로필을 조회할 수 있습니다."
+            );
+        }
+
+        // 조회 대상 사용자 정보 가져오기
+        User user = userRepository.findById(targetUserId)
+                .orElseThrow(() ->
+                        new IllegalArgumentException(
+                                "사용자를 찾을 수 없습니다."
+                        )
+                );
+
+        // 조회 대상 사용자의 친구 수
+        long friendCount =
+                friendRepository.countFriendsByUserIdAndStatus(
+                        targetUserId,
+                        FriendStatus.ACCEPTED
+                );
+
+        // 조회 대상 사용자의 저장된 노트 수
+        long noteCount =
+                noteRepository.countByUser_IdAndDeletedFalse(targetUserId);
+
+        return new UserProfileResponseDto(
+                user.getId(),
+                user.getNickname(),
+                user.getEmail(),
+                friendCount,
+                noteCount
+        );
     }
 }

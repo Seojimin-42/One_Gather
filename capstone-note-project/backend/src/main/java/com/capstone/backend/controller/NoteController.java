@@ -1,11 +1,16 @@
 package com.capstone.backend.controller;
 
+import com.capstone.backend.dto.NoteAccessResponseDto;
 import com.capstone.backend.dto.NoteRequestDto;
 import com.capstone.backend.dto.NoteResponseDto;
 import com.capstone.backend.entity.Note;
+import com.capstone.backend.entity.NotePermission;
+import com.capstone.backend.entity.NoteVisibility;
 import com.capstone.backend.repository.NoteRepository;
 import com.capstone.backend.service.NoteService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.bind.annotation.PathVariable;
 import com.capstone.backend.dto.ViewPageRequestDto;
@@ -223,5 +228,104 @@ public class NoteController {
         Long targetShelfIndexId = body.get("shelfIndexId");  // null 허용 (분류 없음)
 
         return noteService.duplicateNote(id, targetShelfIndexId, userId);
+    }
+
+    // 노트 공개 범위
+    @PutMapping("/{id}/visibility")
+    public NoteResponseDto updateVisibility(
+            @PathVariable("id") Long id,
+            @RequestBody Map<String, String> body,
+            HttpSession httpSession
+    ) {
+
+        Long userId = (Long) httpSession.getAttribute("loginUserId");
+
+        if (userId == null) {
+            throw new IllegalArgumentException(
+                    "로그인이 필요합니다."
+            );
+        }
+
+        String visibilityValue = body.get("visibility");
+
+        if (visibilityValue == null) {
+            throw new IllegalArgumentException(
+                    "공개 범위를 선택해주세요."
+            );
+        }
+
+        NoteVisibility visibility;
+
+        try {
+            visibility = NoteVisibility.valueOf(visibilityValue);
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException(
+                    "잘못된 공개 범위입니다."
+            );
+        }
+
+        return noteService.updateVisibility(id, userId, visibility);
+    }
+
+    // 권한 부여 API
+    @PutMapping("/{id}/access")
+    public ResponseEntity<Void> updateNoteAccess(
+            @PathVariable("id") Long noteId,
+            @RequestBody Map<String, String> body,
+            HttpSession httpSession
+    ) {
+
+        Long loginUserId = (Long) httpSession.getAttribute("loginUserId");
+
+        if (loginUserId == null) {
+            return ResponseEntity.status(401).build();
+        }
+
+        Long targetUserId = Long.valueOf(body.get("targetUserId"));
+        NotePermission permission = NotePermission.valueOf(body.get("permission"));
+
+        noteService.updateNoteAccess(noteId, loginUserId, targetUserId, permission);
+
+        return ResponseEntity.ok().build();
+    }
+
+    // 권한 목록 조회 API
+    @GetMapping("/{noteId}/access")
+    public ResponseEntity<List<NoteAccessResponseDto>> getNoteAccessList(
+            @PathVariable Long noteId,
+            HttpSession httpSession
+    ) {
+        Long loginUserId = (Long) httpSession.getAttribute("loginUserId");
+
+        if (loginUserId == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+
+        List<NoteAccessResponseDto> result = noteService.getNoteAccessList(noteId, loginUserId);
+
+        return ResponseEntity.ok(result);
+    }
+
+    // 권한 회수 DELETE API
+    @DeleteMapping("/{noteId}/access/{targetUserId}")
+    public ResponseEntity<Void> removeNoteAccess(
+            @PathVariable("noteId") Long noteId,
+            @PathVariable("targetUserId") Long targetUserId,
+            HttpSession httpSession
+    ) {
+
+        Long loginUserId = (Long) httpSession.getAttribute("loginUserId");
+
+        if (loginUserId == null) {
+            return ResponseEntity.status(401).build();
+        }
+
+        noteService.removeNoteAccess(
+                noteId,
+                loginUserId,
+                targetUserId
+        );
+
+        return ResponseEntity.ok().build();
     }
 }

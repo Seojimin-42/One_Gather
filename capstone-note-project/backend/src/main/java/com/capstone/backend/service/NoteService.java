@@ -1,17 +1,17 @@
 package com.capstone.backend.service;
 
+import com.capstone.backend.dto.NoteAccessResponseDto;
+import com.capstone.backend.dto.NoteImageIndexEvent;
 import com.capstone.backend.dto.NoteRequestDto;
 import com.capstone.backend.dto.NoteResponseDto;
-import com.capstone.backend.entity.Note;
-import com.capstone.backend.entity.ShelfIndex;
-import com.capstone.backend.entity.User;
-import com.capstone.backend.repository.NoteRepository;
-import com.capstone.backend.repository.ShelfIndexRepository;
-import com.capstone.backend.repository.UserRepository;
+import com.capstone.backend.entity.*;
+import com.capstone.backend.repository.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.VectorStore;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -24,15 +24,83 @@ import java.time.LocalDateTime;
 public class NoteService {
 
     private final NoteRepository noteRepository;
-    private final CloudinaryService cloudinaryService;
     private final ShelfIndexRepository shelfIndexRepository;
     private final UserRepository userRepository;
+    private final FriendRepository friendRepository;
+    private final NoteAccessRepository noteAccessRepository;
+    private final NoteCommentRepository noteCommentRepository;
+
+    private final CloudinaryService cloudinaryService;
+    private final ImageVectorService imageVectorService;
+
     private final VectorStore vectorStore;
+
+    private final ApplicationEventPublisher eventPublisher;
 
     // DB에서 노트 전체 조회
     public List<NoteResponseDto> getAllNotes(Long userId) {
         return noteRepository
                 .findByUser_IdAndDeletedFalseOrderByUpdatedAtDesc(userId)
+                .stream()
+                .map(NoteResponseDto::new)
+                .toList();
+    }
+
+    // 다른 사용자의 공개 가능한 노트 조회
+    public List<NoteResponseDto> getVisibleNotes(
+            Long loginUserId,
+            Long targetUserId
+    ) {
+
+        // 조회 대상 사용자가 실제로 존재하는지 확인
+        userRepository.findById(targetUserId)
+                .orElseThrow(() ->
+                        new IllegalArgumentException(
+                                "사용자를 찾을 수 없습니다."
+                        )
+                );
+
+        List<NoteVisibility> visibilities;
+
+        // 자기 자신의 메인페이지를 조회하는 경우
+        if (loginUserId.equals(targetUserId)) {
+
+            visibilities = List.of(
+                    NoteVisibility.PRIVATE,
+                    NoteVisibility.FRIENDS,
+                    NoteVisibility.PUBLIC
+            );
+        } else {
+
+            boolean isFriend = friendRepository
+                    .findRelationBetweenUsers(
+                            loginUserId,
+                            targetUserId
+                    )
+                    .map(friend ->
+                            friend.getStatus() == FriendStatus.ACCEPTED
+                    )
+                    .orElse(false);
+
+            if (isFriend) {
+
+                visibilities = List.of(
+                        NoteVisibility.FRIENDS,
+                        NoteVisibility.PUBLIC
+                );
+
+            } else {
+                visibilities = List.of(
+                        NoteVisibility.PUBLIC
+                );
+            }
+        }
+
+        return noteRepository
+                .findByUser_IdAndDeletedFalseAndVisibilityInOrderByUpdatedAtDesc(
+                        targetUserId,
+                        visibilities
+                )
                 .stream()
                 .map(NoteResponseDto::new)
                 .toList();
@@ -54,7 +122,7 @@ public class NoteService {
             );
         }
 
-        return new NoteResponseDto(note);
+        return new NoteResponseDto(note, NotePermission.OWNER);
     }
 
     // 프론트에서 받은 제목, 내용을 새 엔티티에 넣고 DB 저장 후 결과 반환
@@ -96,14 +164,28 @@ public class NoteService {
         Note savedNote = noteRepository.save(note);
 
         saveNoteVector(savedNote);
+        
+        // 노트 저장 후 이미지 인덱싱 이벤트 발행
+        eventPublisher.publishEvent(
+                new NoteImageIndexEvent(
+                        savedNote.getId(),
+                        savedNote.getPagesJson()
+                )
+        );
 
-        return new NoteResponseDto(savedNote);
+        return new NoteResponseDto(savedNote, NotePermission.OWNER);
     }
 
     // id로 기존 노트 찾고 제목, 내용 변경 후 다시 저장
     public NoteResponseDto updateNote(Long id, Long userId, NoteRequestDto requestDto) {
-        Note note = noteRepository.findByIdAndUser_Id(id, userId)
+        Note note = noteRepository.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("해당 노트가 없습니다. id=" + id));
+
+        NotePermission permission = getNotePermission(userId, note);
+
+        if (permission != NotePermission.OWNER && permission != NotePermission.EDITOR) {
+            throw new IllegalArgumentException("이 노트를 수정할 권한이 없습니다.");
+        }
 
         String oldTitle = note.getTitle();
         String oldContent = note.getContent();
@@ -189,8 +271,19 @@ public class NoteService {
                 || !Objects.equals(oldContent, updatedNote.getContent());
 
         if (vectorNeedsUpdate) {
-            deleteNoteVector(updatedNote.getId(), userId);
+            deleteNoteVector(updatedNote.getId(), updatedNote.getUser().getId());
             saveNoteVector(updatedNote);
+        }
+        
+        // 페이지 정보가 전달되었을 때 이미지 인덱싱
+        if (requestDto.getPages() != null) {
+
+            eventPublisher.publishEvent(
+                    new NoteImageIndexEvent(
+                            updatedNote.getId(),
+                            updatedNote.getPagesJson()
+                    )
+            );
         }
 
         return new NoteResponseDto(updatedNote);
@@ -250,6 +343,12 @@ public class NoteService {
 
         deleteNoteVector(id, userId);
 
+        // 이미지 벡터 전체 삭제
+        imageVectorService.deleteAllImageVectors(id);
+
+        // 노트에 연결된 댓글 삭제
+        noteCommentRepository.deleteByNote_Id(id);
+
         noteRepository.delete(note);
     }
 
@@ -265,6 +364,12 @@ public class NoteService {
         for (Note note : deletedNotes) {
             deleteCoverImageSafely(note.getCoverImagePublicId());
             deleteNoteVector(note.getId(), userId);
+
+            // 이미지 벡터 전체 삭제
+            imageVectorService.deleteAllImageVectors(note.getId());
+
+            // 댓글 전체 삭제
+            noteCommentRepository.deleteByNote_Id(note.getId());
         }
 
         noteRepository.deleteAll(deletedNotes);
@@ -354,6 +459,12 @@ public class NoteService {
                 deleteCoverImageSafely(note.getCoverImagePublicId());
 
                 deleteNoteVector(note.getId(), note.getUser().getId());
+
+                // 이미지 벡터 전체 삭제
+                imageVectorService.deleteAllImageVectors(note.getId());
+
+                // 댓글 전체 삭제
+                noteCommentRepository.deleteByNote_Id(note.getId());
 
                 expiredNotes.add(note);
             }
@@ -455,6 +566,14 @@ public class NoteService {
 
         saveNoteVector(saved);
 
+        // 복제된 노트 이미지 인덱싱
+        eventPublisher.publishEvent(
+                new NoteImageIndexEvent(
+                        saved.getId(),
+                        saved.getPagesJson()
+                )
+        );
+
         return new NoteResponseDto(saved);
     }
 
@@ -491,5 +610,229 @@ public class NoteService {
             deleteNoteVector(note.getId(), userId);
             saveNoteVector(note);
         }
+    }
+
+    // 다른 사용자의 노트 1개 조회
+    public NoteResponseDto getVisibleNote(
+            Long loginUserId,
+            Long targetUserId,
+            Long noteId
+    ) {
+
+        Note note = noteRepository.findById(noteId)
+                .orElseThrow(() ->
+                        new IllegalArgumentException(
+                                "노트를 찾을 수 없습니다."
+                        )
+                );
+
+        // URL의 사용자와 실제 노트 작성자가 같은지 확인
+        if (!note.getUser().getId().equals(targetUserId)) {
+            throw new IllegalArgumentException(
+                    "조회할 수 없는 노트입니다."
+            );
+        }
+
+        // 1. 최초 작성자 본인
+        if (loginUserId.equals(targetUserId)) {
+            return new NoteResponseDto(note, NotePermission.OWNER);
+        }
+        
+        // 2. 직접 부여된 권한 확인
+        NotePermission permission = getNotePermission(loginUserId, note);
+
+        if (permission != null) {
+            return new NoteResponseDto(note, permission);
+        }
+
+        // 3. 전체 공개
+        if (note.getVisibility() == NoteVisibility.PUBLIC) {
+            return new NoteResponseDto(note, NotePermission.VIEWER);
+        }
+
+        // 4. 친구 공개
+        if (note.getVisibility() == NoteVisibility.FRIENDS) {
+
+            boolean isFriend = friendRepository
+                    .findRelationBetweenUsers(
+                            loginUserId,
+                            targetUserId
+                    )
+                    .map(friend ->
+                            friend.getStatus() == FriendStatus.ACCEPTED
+                    )
+                    .orElse(false);
+
+            if (isFriend) {
+                return new NoteResponseDto(note, NotePermission.VIEWER);
+            }
+        }
+
+        // 5. 그 외에는 접근 불가
+        throw new IllegalArgumentException(
+                "이 노트를 조회할 권한이 없습니다."
+        );
+    }
+
+    // 공개 범위 변경 API
+    public NoteResponseDto updateVisibility(
+            Long noteId,
+            Long userId,
+            NoteVisibility visibility
+    ) {
+
+        Note note = noteRepository
+                .findById(noteId)
+                .orElseThrow(() ->
+                        new IllegalArgumentException(
+                                "노트를 찾을 수 없습니다."
+                        )
+                );
+
+        NotePermission notePermission = getNotePermission(userId, note);
+
+        if (notePermission != NotePermission.OWNER) {
+            throw new IllegalArgumentException("공개 범위를 변경할 권한이 없습니다.");
+        }
+
+        note.setVisibility(visibility);
+
+        Note savedNote = noteRepository.save(note);
+
+        return new NoteResponseDto(savedNote, NotePermission.OWNER);
+    }
+
+    // 권한 조회
+    public NotePermission getNotePermission(
+            Long loginUserId,
+            Note note
+    ) {
+        
+        // 최초 작성자는 항상 OWNER로 처리
+        if (note.getUser().getId().equals(loginUserId)) {
+            return NotePermission.OWNER;
+        }
+
+        // 별도로 부여받은 권한 확인
+        // null은 접근 불가가 아닌, 직접 부여된 권한이 없으니 이제 공개 범위를 확인해야 한다는 뜻임.
+        return noteAccessRepository
+                .findByNote_IdAndUser_Id(
+                        note.getId(),
+                        loginUserId
+                )
+                .map(NoteAccess::getPermission)
+                .orElse(null);
+    }
+
+    @Transactional
+    public void updateNoteAccess(
+            Long noteId,
+            Long ownerUserId,
+            Long targetUserId,
+            NotePermission notePermission
+    ) {
+
+        Note note = noteRepository
+                .findById(noteId)
+                .orElseThrow(() ->
+                        new IllegalArgumentException(
+                                "노트를 찾을 수 없습니다."
+                        )
+                );
+
+        NotePermission permission = getNotePermission(ownerUserId, note);
+
+        if (permission != NotePermission.OWNER) {
+            throw new IllegalArgumentException(
+                    "권한을 변경할 수 없습니다."
+            );
+        }
+
+        if (note.getUser().getId().equals(targetUserId)) {
+            throw new IllegalArgumentException(
+                    "최초 작성자의 권한은 변경할 수 없습니다."
+            );
+        }
+
+        User targetUser = userRepository
+                .findById(targetUserId)
+                .orElseThrow(() ->
+                        new IllegalArgumentException(
+                                "대상 사용자를 찾을 수 없습니다."
+                        )
+                );
+
+        NoteAccess noteAccess = noteAccessRepository
+                .findByNote_IdAndUser_Id(noteId, targetUserId)
+                .orElseGet(NoteAccess::new);
+
+        noteAccess.setNote(note);
+        noteAccess.setUser(targetUser);
+        noteAccess.setPermission(notePermission);
+
+        noteAccessRepository.save(noteAccess);
+    }
+
+    // 권한 목록 조회 메서드
+    public List<NoteAccessResponseDto> getNoteAccessList(Long noteId, Long loginUserId) {
+
+        Note note = noteRepository
+                .findById(noteId)
+                .orElseThrow(() ->
+                        new IllegalArgumentException(
+                                "노트를 찾을 수 없습니다."
+                        )
+                );
+
+        NotePermission permission = getNotePermission(loginUserId, note);
+
+        if (permission != NotePermission.OWNER) {
+            throw new IllegalArgumentException(
+                    "권한 목록을 조회할 권한이 없습니다."
+            );
+        }
+
+        return noteAccessRepository
+                .findByNote_Id(noteId)
+                .stream()
+                .map(NoteAccessResponseDto::new)
+                .toList();
+    }
+
+    // 권한 회수 DELETE API
+    @Transactional
+    public void removeNoteAccess(
+            Long noteId,
+            Long loginUserId,
+            Long targetUserId
+    ) {
+
+        Note note = noteRepository
+                .findById(noteId)
+                .orElseThrow(() ->
+                        new IllegalArgumentException(
+                                "노트를 찾을 수 없습니다."
+                        )
+                );
+
+        NotePermission permission = getNotePermission(loginUserId, note);
+
+        if (permission != NotePermission.OWNER) {
+            throw new IllegalArgumentException(
+                    "권한을 회수할 수 없습니다."
+            );
+        }
+
+        if (note.getUser().getId().equals(targetUserId)) {
+            throw new IllegalArgumentException(
+                    "최초 작성자의 권한은 회수할 수 없습니다."
+            );
+        }
+
+        noteAccessRepository
+                .deleteByNote_IdAndUser_Id(
+                        noteId,
+                        targetUserId
+                );
     }
 }

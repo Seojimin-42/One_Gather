@@ -1,6 +1,7 @@
 package com.capstone.backend.repository;
 
 import com.capstone.backend.entity.Note;
+import com.capstone.backend.entity.NoteVisibility;
 import com.capstone.backend.entity.ShelfIndex;
 import org.springframework.data.jpa.repository.JpaRepository;
 
@@ -27,4 +28,13 @@ public interface NoteRepository extends JpaRepository<Note, Long> {
     List<Note> findByShelfIndex(ShelfIndex shelfIndex);
 
     long countByCoverImagePublicId(String coverImagePublicId);
+
+    // 특정 사용자의 삭제되지 않은 노트 개수
+    long countByUser_IdAndDeletedFalse(Long userId);
+
+    // 공개 범위에 해당하는 노트만 DB에서 가져옴.
+    List<Note> findByUser_IdAndDeletedFalseAndVisibilityInOrderByUpdatedAtDesc(
+            Long userId,
+            List<NoteVisibility> visibilities
+    );
 }

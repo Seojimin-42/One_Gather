@@ -1,5 +1,7 @@
 package com.capstone.backend.dto;
 import com.capstone.backend.entity.Note;
+import com.capstone.backend.entity.NotePermission;
+import com.capstone.backend.entity.NoteVisibility;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.core.type.TypeReference;
 import lombok.Getter;
@@ -34,6 +36,8 @@ public class NoteResponseDto {
     private Boolean shared;
 
     private List<NotePageDto> pages;
+    private NoteVisibility visibility;
+    private NotePermission permission;
 
     public NoteResponseDto(Note note) {
         this.id = note.getId();
@@ -41,6 +45,7 @@ public class NoteResponseDto {
         this.contentHtml = note.getContent();
         this.templateId = note.getTemplateId();
         this.shelfIndexId = note.getShelfIndex() != null ? note.getShelfIndex().getId() : null;
+        this.visibility = note.getVisibility();
 
         try {
             if (note.getPagesJson() != null && !note.getPagesJson().isBlank()) {
@@ -73,5 +78,10 @@ public class NoteResponseDto {
 
         this.shareId = note.getShareId();
         this.shared = note.getShared();
+    }
+
+    public NoteResponseDto(Note note, NotePermission notePermission) {
+        this(note);
+        this.permission = notePermission;
     }
 }

@@ -1,3 +1,5 @@
+// api/cloudinary.ts
+
 type UploadTarget = "cover" | "content";
 
 type CloudinaryUploadResult = {

@@ -3,13 +3,17 @@ package com.capstone.backend.controller;
 import com.capstone.backend.dto.*;
 import com.capstone.backend.entity.User;
 import com.capstone.backend.repository.UserRepository;
+import com.capstone.backend.service.NoteService;
 import com.capstone.backend.service.UserService;
 import com.capstone.backend.service.VerificationService;
 import jakarta.servlet.http.HttpSession;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import okhttp3.Response;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
 
 @RestController
 @RequestMapping("/users")
@@ -17,7 +21,8 @@ import org.springframework.web.bind.annotation.*;
 public class UserController {
 
     private final UserService userService;
-    private final VerificationService verificationSerivce;
+    private final VerificationService verificationService;
+    private final NoteService noteService;
     private final UserRepository userRepository;
 
     @PostMapping("/signup")
@@ -57,7 +62,7 @@ public class UserController {
                 requestDto.getPhone()
         );
 
-        String code = verificationSerivce.createCode(requestDto.getPhone());
+        String code = verificationService.createCode(requestDto.getPhone());
 
         System.out.println("============== [개발용 전화번호 인증번호] " + code);
 
@@ -67,7 +72,7 @@ public class UserController {
     // 아이디 찾기 확인
     @PostMapping("/find-id/verify-code")
     public ResponseEntity<String> verifyFindIdCode(@Valid @RequestBody VerifyCodeRequestDto requestDto) {
-        boolean verified = verificationSerivce.verifyCode(
+        boolean verified = verificationService.verifyCode(
                 requestDto.getPhone(),
                 requestDto.getCode()
         );
@@ -94,7 +99,7 @@ public class UserController {
                 requestDto.getPhone()
         );
 
-        String code = verificationSerivce.createCode(requestDto.getPhone());
+        String code = verificationService.createCode(requestDto.getPhone());
 
         System.out.println("============== [개발용 전화번호 인증번호] " + code);
 
@@ -104,7 +109,7 @@ public class UserController {
     // 비밀번호 찾기 확인 (휴대폰 번호)
     @PostMapping("/find-pw/verify-code")
     public ResponseEntity<String> verifyFindPwCode(@Valid @RequestBody VerifyCodeRequestDto requestDto) {
-        boolean verified = verificationSerivce.verifyCode(
+        boolean verified = verificationService.verifyCode(
                 requestDto.getPhone(),
                 requestDto.getCode()
         );
@@ -131,7 +136,7 @@ public class UserController {
                 requestDto.getEmail()
         );
 
-        String code = verificationSerivce.createCode(requestDto.getEmail());
+        String code = verificationService.createCode(requestDto.getEmail());
 
         System.out.println("============== [개발용 이메일 인증번호] " + code);
 
@@ -141,7 +146,7 @@ public class UserController {
     // 비밀번호 찾기 확인 (이메일)
     @PostMapping("/find-pw/verify-email-code")
     public ResponseEntity<String> verifyFindPwEmailCode(@Valid @RequestBody VerifyEmailCodeRequestDto requestDto) {
-        boolean verified = verificationSerivce.verifyCode(
+        boolean verified = verificationService.verifyCode(
                 requestDto.getEmail(),
                 requestDto.getCode()
         );
@@ -193,6 +198,68 @@ public class UserController {
                         );
 
         return ResponseEntity.ok(responseDto);
+    }
+
+    // 사용자 프로필 보기
+    @GetMapping("/{userId}/profile")
+    public ResponseEntity<UserProfileResponseDto> getUserProfile(
+            @PathVariable Long userId,
+            HttpSession httpSession
+    ) {
+
+        Long loginUserId =
+                (Long) httpSession.getAttribute("loginUserId");
+
+        if (loginUserId == null) {
+            throw new IllegalArgumentException(
+                    "로그인이 필요합니다."
+            );
+        }
+
+        UserProfileResponseDto response = userService.getUserProfile(loginUserId, userId);
+
+        return ResponseEntity.ok(response);
+    }
+
+    // 다른 사용자의 공개 가능한 노트 조회
+    @GetMapping("/{userId}/notes")
+    public ResponseEntity<List<NoteResponseDto>> getVisibleUserNotes(
+            @PathVariable Long userId,
+            HttpSession httpSession
+    ) {
+
+        Long loginUserId = (Long) httpSession.getAttribute("loginUserId");
+
+        if (loginUserId == null) {
+            throw new IllegalArgumentException(
+                    "로그인이 필요합니다."
+            );
+        }
+
+        List<NoteResponseDto> response = noteService.getVisibleNotes(loginUserId, userId);
+
+        return ResponseEntity.ok(response);
+    }
+
+    // 다른 사용자의 공개 가능한 노트 1개 조회
+    @GetMapping("/{userId}/notes/{noteId}")
+    public ResponseEntity<NoteResponseDto> getVisibleUserNote(
+            @PathVariable Long userId,
+            @PathVariable Long noteId,
+            HttpSession httpSession
+    ) {
+
+        Long loginUserId = (Long) httpSession.getAttribute("loginUserId");
+
+        if (loginUserId == null) {
+            throw new IllegalArgumentException(
+                    "로그인이 필요합니다."
+            );
+        }
+
+        NoteResponseDto response = noteService.getVisibleNote(loginUserId, userId, noteId);
+
+        return ResponseEntity.ok(response);
     }
     
     // 페이지 새로고침 시 로그인 확인

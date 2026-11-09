@@ -40,41 +40,56 @@ function MyPage() {
 
     const [notes, setNotes] = useState<Note[]>([]);
     const [trashNotes, setTrashNotes] = useState<Note[]>([]);
+    const [friendCount, setFriendCount] = useState(0);
+
     const [searchText, setSearchText] = useState("");
     const [currentPage, setCurrentPage] = useState(1);
 
     const ITEMS_PER_PAGE = 5;
 
-    // UI 확인용 임시 사용자 정보 추가
-    const mockUser = {
-        nickname: "AA친구",
-        email: "AA친구@gmail.com",
-        friendCount: 1,
-    };
-
     useEffect(() => {
-        const fetchMyPageData = async () => {
-        try {
-            const [notesResponse, trashResponse] = await Promise.all([
-            api.get("/notes"),
-            api.get("/notes/trash"),
-            ]);
-
-            setNotes(notesResponse.data);
-            setTrashNotes(
-                [...trashResponse.data].sort((a: Note, b: Note) => {
-                    const dateA = a.deletedAt ? new Date(a.deletedAt).getTime() : 0;
-                    const dateB = b.deletedAt ? new Date(b.deletedAt).getTime() : 0;
-                    return dateB - dateA;
-                })
-            );
-        } catch (error) {
-            console.error("마이페이지 데이터 조회 실패:", error);
+        if (!loginUser) {
+            setNotes([]);
+            setTrashNotes([]);
+            setFriendCount(0);
+            setSearchText("");
+            setCurrentPage(1);
+            return;
         }
+
+        const fetchMyPageData = async () => {
+            try {
+                const [notesResponse, trashResponse, friendCountResponse] = 
+                    await Promise.all([
+                        api.get("/notes"),
+                        api.get("/notes/trash"),
+                        api.get("/friends/count"),
+                    ]);
+
+                setNotes(notesResponse.data);
+
+                setFriendCount(friendCountResponse.data);
+
+                setTrashNotes(
+                    [...trashResponse.data].sort((a: Note, b: Note) => {
+                        const dateA = a.deletedAt 
+                            ? new Date(a.deletedAt).getTime() 
+                            : 0;
+
+                        const dateB = b.deletedAt 
+                            ? new Date(b.deletedAt).getTime() 
+                            : 0;
+
+                        return dateB - dateA;
+                    })
+                );
+            } catch (error) {
+                console.error("마이페이지 데이터 조회 실패:", error);
+            }
         };
 
         fetchMyPageData();
-    }, []);
+    }, [loginUser]);
 
     const savedNoteCount = notes.length;
 
@@ -261,17 +276,17 @@ function MyPage() {
                         <div className="profile-info">
                             <div className="profile-info-row">
                                 <span className="profile-label">닉네임</span>
-                                <span>{mockUser.nickname}</span>
+                                <span>{loginUser?.nickname ??  "-"}</span>
                             </div>
 
                             <div className="profile-info-row">
                                 <span className="profile-label">이메일</span>
-                                <span>{mockUser.email}</span>
+                                <span>{loginUser?.email ?? "-"}</span>
                             </div>
 
                             <div className="profile-info-row">
                                 <span className="profile-label">친구 수</span>
-                                <span>{mockUser.friendCount}</span>
+                                <span>{friendCount}</span>
                             </div>
 
                             <div className="profile-info-row">

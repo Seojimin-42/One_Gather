@@ -20,8 +20,10 @@ function App() {
       <AuthProvider>
         <Routes>
           <Route path="/" element={<MainPage />} />
+          <Route path="/friend/:userId" element={<MainPage />} />
           <Route path="/notes/new" element={<NoteCreatePage />} />
           <Route path="/notes/:id" element={<NoteViewPage />} />
+          <Route path="/friend/:userId/notes/:id" element={<NoteViewPage />} />
           <Route path="/notes/:id/edit" element={<NoteCreatePage />} />
           <Route path="/shared/:shareId" element={<SharedNotePage />} />
           <Route path="/recent" element={<RecentPage />} />

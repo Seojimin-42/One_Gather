@@ -755,10 +755,14 @@
   font-size: 14px;
 }
 
+/* 오른쪽 복사 / 닫기 */
 .share-link-actions {
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
   gap: 10px;
+
+  width: auto;
+  margin: 0;
 }
 
 .share-link-actions button {
@@ -775,4 +779,187 @@
   background-color: #3e4a3e;
   color: #f5f4ed;
   border-color: #3e4a3e;
+}
+
+/* =========================
+   공유 링크 - 공개 범위 설정
+========================= */
+
+.share-link-bottom-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+
+  width: 100%;
+  margin-top: 14px;
+}
+
+
+/* 왼쪽 공개 범위 */
+.share-visibility-setting {
+  position: relative;
+  margin: 0;
+  width: auto;
+}
+
+.share-visibility-area {
+  position: relative;
+  display: inline-block;
+}
+
+
+/* 공개 범위 설정 버튼 */
+.share-visibility-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+
+  min-width: 132px;
+  height: 34px;
+
+  padding: 0 14px;
+
+  border: 1px solid #bdbdbd;
+  border-radius: 5px;
+
+  background-color: #EAE9E9;
+  color: #000000;
+
+  font-size: 13px;
+  font-weight: 600;
+
+  cursor: pointer;
+
+  z-index: 1005;
+}
+
+.share-visibility-toggle.open {
+  background-color: #344034;
+  color: #EAE9E9;
+}
+
+/* 펼쳐지는 팝업 */
+.share-visibility-menu {
+  position: absolute;
+
+  left: 0;
+  top: 35px;
+
+  width: 315px;
+
+  background-color: #ffffff;
+
+  border: 1px solid #a9aa9f;
+  border-radius: 8px;
+
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
+
+  padding: 6px 10px;
+
+  z-index: 50;
+}
+
+
+/* 공개 범위 한 줄 */
+.share-visibility-option {
+  width: 100%;
+
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+
+  padding: 10px 6px;
+
+  border: none;
+  border-bottom: 1px solid #d8d8cf;
+
+  background-color: transparent;
+
+  text-align: left;
+
+  cursor: pointer;
+}
+
+.share-visibility-option:last-child {
+  border-bottom: none;
+}
+
+.share-visibility-option:hover {
+  background-color: #f4f4ef;
+}
+
+
+/* 이름 + 설명 */
+.share-visibility-option-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.share-visibility-option-text strong {
+  font-size: 13px;
+  font-weight: 700;
+  color: #2f352f;
+}
+
+.share-visibility-option-text span {
+  font-size: 10px;
+  color: #777b74;
+  line-height: 1.4;
+}
+
+
+/* 선택 체크 이미지 */
+.share-visibility-check-icon {
+  width: 26px;
+  height: 26px;
+
+  margin-left: 12px;
+
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+/* 검색 버튼들을 묶는 영역 */
+.search-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+/* 이미지 검색 / 텍스트 검색 공통 버튼 */
+.search-action-button {
+  width: 30px;
+  height: 30px;
+  padding: 4px;
+
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  border: none;
+  background: transparent;
+  cursor: pointer;
+
+  transition: transform 0.18s ease, opacity 0.18s ease;
+}
+
+.search-action-button:hover {
+  opacity: 0.7;
+  transform: scale(1.1);
+}
+
+.search-action-button:active {
+  transform: scale(0.9);
+}
+
+/* 두 아이콘 크기 통일 */
+.search-action-button .gallery-icon,
+.search-action-button .search-icon {
+  width: 22px;
+  height: 22px;
+  object-fit: contain;
+  display: block;
 }

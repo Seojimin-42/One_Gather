@@ -1,6 +1,7 @@
 /* NoteViewPage */
 
 import { Fragment, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useParams, useNavigate, useLocation } from "react-router-dom";
 import { api } from "../api/api";
 import { useAuth } from "../contexts/AuthContext";
@@ -26,6 +27,8 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  MessageSquare,
+  Heart,
 } from "lucide-react";
 
 /* 노트 템플릿 이미지 */
@@ -88,6 +91,39 @@ type Note = {
   lastViewedPage?: number;
   lastEditedPage?: number;
   deleted?: boolean;
+  
+  permission?: "OWNER" | "EDITOR" | "VIEWER";
+};
+
+type NoteAccessItem = {
+  userId: number;
+  nickname: string;
+  email: string;
+  permission: "OWNER" | "EDITOR" | "VIEWER";
+}
+
+type PermissionSearchUser = {
+  userId: number;
+  nickname: string;
+  email: string;
+  status: "NONE" | "REQUESTED" | "RECEIVED" | "ACCEPTED";
+}
+
+type NoteComment = {
+  id: number;
+  noteId: number;
+  userId: number;
+  nickname: string;
+  content: string;
+  createdAt: string;
+  updatedAt: string;
+  editable: boolean;
+}
+
+type NoteLikeResponse = {
+  noteId: number;
+  likeCount: number;
+  liked: boolean;
 };
 
 const clonePages = (targetPages: NotePage[]) =>
@@ -190,7 +226,7 @@ function transformImageHtml(html: string): string {
 
 function NoteViewPage() {
     const { loginUser } = useAuth();
-    const { id } = useParams();
+    const { id, userId } = useParams();
 
     const navigate = useNavigate();
     const location = useLocation();
@@ -202,10 +238,18 @@ function NoteViewPage() {
     const [templateId, setTemplateId] = useState("note1");
     const [pageInputValue, setPageInputValue] = useState("1");
 
+    const [isPermissionMenuOpen, setIsPermissionMenuOpen] = useState(false);
+    const [noteAccessList, setNoteAccessList] = useState<NoteAccessItem[]>([]);
+    const [isAccessLoading, setIsAccessLoading] = useState(false);
+    const [permissionSearchText, setPermissionSearchText] = useState("");
+    const [permissionSearchUsers, setPermissionSearchUsers] = useState<PermissionSearchUser[]>([]);
+    const [invitePermissions, setInvitePermissions] = useState<Record<number, "OWNER" | "EDITOR" | "VIEWER">>({});
+
     const totalPages = pages.length;
     const currentPage = pages[currentPageIndex] ?? null;
     const selectedTemplateImage = templateMap[templateId] ?? note1;
     const selectedTemplateNum = templateId.replace("note", "");
+    const isFriendView = Boolean(userId);
 
     const stripHtml = (html: string) => {
       return html
@@ -235,12 +279,63 @@ function NoteViewPage() {
     })
     .filter((content) => content !== "")
     .join("\n\n");
+
+    const formatRelativeTime = (dateString: string): string => {
+      const createdTime = new Date(dateString).getTime();
+      const now = Date.now();
+
+      if (Number.isNaN(createdTime)) {
+        return "";
+      }
+
+      const diffSeconds = Math.max(
+        0,
+        Math.floor((now - createdTime) / 1000)
+      );
+
+      if (diffSeconds < 60) {
+        return "방금 전";
+      }
+
+      const diffMinutes = Math.floor(diffSeconds / 60);
+
+      if (diffMinutes < 60) {
+        return `${diffMinutes}분 전`;
+      }
+
+      const diffHours = Math.floor(diffMinutes / 60);
+
+      if (diffHours < 24) {
+        return `${diffHours}시간 전`;
+      }
+
+      const diffDays = Math.floor(diffHours / 24);
+
+      if (diffDays < 7) {
+        return `${diffDays}일 전`;
+      }
+
+      return new Date(dateString).toLocaleDateString("ko-KR");
+    }
         
     const [isEditing, setIsEditing] = useState(false);
     const [editTool, setEditTool] = useState<"text" | "pen" | null>(null);
     const [isDirty, setIsDirty] = useState(false);
     const [viewMode, setViewMode] = useState<"single" | "double">("single");
     const [isToolbarOpen, setIsToolbarOpen] = useState(true);
+    const [isCommentOpen, setIsCommentOpen] = useState(false);
+    const [comments, setComments] = useState<NoteComment[]>([]);
+    const [likeCount, setLikeCount] = useState(0);
+    const [isLiked, setIsLiked] = useState(false);
+    const [isLikeLoading, setIsLikeLoading] = useState(false);
+    const [isCommentsLoading, setIsCommentsLoading] = useState(false);
+    const [commentInput, setCommentInput] = useState("");
+    const [isCommentSubmitting, setIsCommentSubmitting] = useState(false);
+    const [openCommentMenuId, setOpenCommentMenuId] = useState<number | null>(null);
+    const [editingCommentId, setEditingCommentId] = useState<number | null>(null);
+    const [editingCommentContent, setEditingCommentContent] = useState("");
+    const [isCommentUpdating, setIsCommentUpdating] = useState(false);
+    const [commentMenuPosition, setCommentMenuPosition] = useState({top: 0, left: 0,});
     const [isMovingTextOverlay, setIsMovingTextOverlay] = useState(false);
     const [selectedTextOverlay, setSelectedTextOverlay] = useState<{
         pageIndex: number;
@@ -279,6 +374,20 @@ function NoteViewPage() {
         finalX: number;
         finalY: number;
     } | null>(null);
+
+    const [, setCommentTimeTick] = useState(0);
+
+    useEffect(() => {
+      if (!isCommentOpen) return;
+
+      const intervalId = window.setInterval(() => {
+        setCommentTimeTick((prev) => prev + 1);
+      }, 60_000);
+
+      return () => {
+        window.clearInterval(intervalId);
+      };
+    }, [isCommentOpen]);
 
     const [isDrawingDirty, setIsDrawingDirty] = useState(false);
     const [historyState, setHistoryState] = useState<{
@@ -375,12 +484,21 @@ function NoteViewPage() {
     useEffect(() => {
       const fetchNote = async () => {
         lastTrackedPageRef.current = null;
+
+        setIsEditing(false);
+        setEditTool(null);
+        setShowDrawToolbar(false);
+        setSelectedTextOverlay(null);
+        setIsDirty(false);
+        setIsDrawingDirty(false);
+
         try {
         // Create 페이지에서 navigate state로 최신 데이터를 전달했으면 그걸 우선 사용
         const routeState = location.state as {
           freshNote?: Note;
           initialPage?: number;
           fromCreate?: boolean;
+          targetPageId?: number;
         } | null;
 
         const freshNoteFromState = routeState?.freshNote;
@@ -402,8 +520,16 @@ function NoteViewPage() {
           });
           fetchedNote = freshNoteFromState;      // ← if 분기에서 할당
         } else {
-          const response = await api.get(`/notes/${id}`, {
-            headers: { "Cache-Control": "no-cache", "Pragma": "no-cache" },
+          const noteApiUrl =
+            isFriendView
+              ? `/users/${userId}/notes/${id}`
+              : `/notes/${id}`;
+
+          const response = await api.get(noteApiUrl, {
+            headers: { 
+              "Cache-Control": "no-cache", 
+              "Pragma": "no-cache"
+            },
           });
           fetchedNote = response.data;            // ← else 분기에서도 할당
         }
@@ -433,16 +559,32 @@ function NoteViewPage() {
           ];
         }
 
-        const lastPage =
-          initialPageFromState ??
-          fetchedNote.lastViewedPage ??
-          fetchedNote.lastEditedPage ??
-          1;
+        // 이미지 검색 결과에서 전달받은 페이지 ID
+        const targetPageId = routeState?.targetPageId;
 
-        const nextPageIndex = Math.min(
-          Math.max(lastPage - 1, 0),
-          loadedPages.length - 1
-        );
+        // 페이지 ID를 실제 배열 인덱스로 변환
+        const targetPageIndex =
+          targetPageId != null
+            ? loadedPages.findIndex(
+              (page) => String(page.id) === String(targetPageId)
+            )
+            : -1;
+
+        // 기존 마지막 열람 페이지 계산
+        const lastPage =
+            initialPageFromState ??
+            fetchedNote.lastViewedPage ??
+            fetchedNote.lastEditedPage ??
+            1;
+
+        // 검색된 페이지가 존재하면 해당 페이지를 우선 표시
+        const nextPageIndex =
+            targetPageIndex >= 0
+              ? targetPageIndex
+              : Math.min(
+                  Math.min(lastPage - 1, 0),
+                  loadedPages.length - 1
+              );
 
         const normalizedFetchedNote: Note = {
           ...fetchedNote,
@@ -487,7 +629,7 @@ function NoteViewPage() {
     if (id) {
       fetchNote();
     }
-  }, [id]);
+  }, [id, userId, isFriendView]);
 
   // noteRef를 항상 최신 note로 동기화 (effect dependency에서 note 제거하기 위해)
   useEffect(() => {
@@ -495,8 +637,11 @@ function NoteViewPage() {
   }, [note]);
  
   useEffect(() => {
+    if (isFriendView) { return; }
+
     const currentNote = noteRef.current;
-    if (!id || !currentNote || pages.length === 0) return;
+
+    if (!id || !currentNote || pages.length === 0) { return; }
 
     // URL의 노트 ID와 현재 불러온 노트 ID가 다르면 저장하지 않음
     if (Number(id) !== currentNote.id) return;
@@ -542,7 +687,288 @@ function NoteViewPage() {
     // noteRef와 note 상태 갱신 (note를 deps에 넣지 않으므로 ref로 직접 업데이트)
     noteRef.current = updatedNote;
     setNote(updatedNote);
-  }, [id, pages, currentPageIndex]);
+  }, [id, pages, currentPageIndex, isFriendView]);
+
+  // 좋아요 상태 조회
+  const fetchLikeStatus = async (noteId: number) => {
+    try {
+      const response = await api.get<NoteLikeResponse>(
+        `/notes/${noteId}/likes`
+      );
+
+      setLikeCount(response.data.likeCount);
+      setIsLiked(response.data.liked);
+
+    } catch (error) {
+      console.error("좋아요 상태 조회 실패:", error);
+    }
+  };
+
+  // 노트가 변경될 때 좋아요 상태 조회
+  useEffect(() => {
+    if (!note?.id) return;
+
+    setLikeCount(0);
+    setIsLiked(false);
+
+    void fetchLikeStatus(note.id);
+
+  }, [note?.id]);
+
+  // 좋아요 등록 또는 취소
+  const handleToggleLike = async () => {
+    if (!note || isLikeLoading) return;
+
+    try {
+      setIsLikeLoading(true);
+
+      const response = await api.post<NoteLikeResponse>(
+        `/notes/${note.id}/likes/toggle`
+      );
+
+      setLikeCount(response.data.likeCount);
+      setIsLiked(response.data.liked);
+
+    } catch (error) {
+      console.error("좋아요 처리 실패:", error);
+      alert("좋아요 처리에 실패했습니다.");
+
+    } finally {
+      setIsLikeLoading(false);
+    }
+  };
+
+  const fetchComments = async () => {
+    if (!note) return;
+
+    try {
+      setIsCommentsLoading(true);
+
+      const response = await api.get<NoteComment[]>(
+        `/notes/${note.id}/comments`
+      );
+
+      setComments(response.data);
+    
+    } catch (error) {
+      console.error("댓글 조회 실패:", error);
+      alert("댓글을 불러오지 못했습니다.");
+    
+    } finally {
+      setIsCommentsLoading(false);
+    }
+  };
+
+  const handleCreateComment = async () => {
+    if (!note || isCommentSubmitting) return;
+
+    const content = commentInput.trim();
+
+    if (!content) return;
+
+    try {
+      setIsCommentSubmitting(true);
+
+      const response = await api.post<NoteComment>(
+        `/notes/${note.id}/comments`,
+        { content }
+      );
+
+      setComments((prev) => [...prev, response.data]);
+
+      setCommentInput("");
+    } catch (error) {
+      console.error("댓글 작성 실패:", error);
+      alert("댓글 작성에 실패했습니다.");
+
+    } finally {
+      setIsCommentSubmitting(false);
+    }
+  };
+
+  const handleUpdateComment = async (commentId: number) => {
+    if (!note || isCommentUpdating) return;
+
+    const content = editingCommentContent.trim();
+
+    if (!content) {
+      alert("댓글 내용을 입력해 주세요.");
+      return;
+    }
+
+    try {
+      setIsCommentUpdating(true);
+
+      const response = await api.put<NoteComment>(
+        `/notes/${note.id}/comments/${commentId}`,
+        { content }
+      );
+
+      setComments((prev) =>
+        prev.map((comment) =>
+          comment.id === commentId
+            ? response.data
+            : comment
+        )
+      );
+
+      setEditingCommentId(null);
+      setEditingCommentContent("");
+
+    } catch (error) {
+      console.error("댓글 수정 실패:", error);
+      alert("댓글 수정에 실패했습니다.");
+    
+    } finally {
+      setIsCommentUpdating(false);
+    }
+  }
+
+  const handleDeleteComment = async (commentId: number) => {
+    if (!note) return;
+
+    const confirmed = window.confirm(
+      "정말 이 댓글을 삭제하시겠습니까?"
+    );
+
+    if (!confirmed) return;
+
+    try {
+      await api.delete(
+        `/notes/${note.id}/comments/${commentId}`
+      );
+
+      setComments((prev) =>
+        prev.filter((comment) => comment.id !== commentId)
+      );
+
+      setOpenCommentMenuId(null);
+
+    } catch (error) {
+      console.error("댓글 삭제 실패:", error);
+      alert("댓글 삭제에 실패했습니다.");
+    }
+  };
+
+  const fetchNoteAccessList = async () => {
+    if (!note) return;
+
+    try {
+      setIsAccessLoading(true);
+
+      const response = await api.get(
+        `/notes/${note.id}/access`
+      );
+
+      setNoteAccessList(response.data);
+    } catch (error) {
+      console.error("권한 목록 조회 실패:", error);
+      setNoteAccessList([]);
+    } finally {
+      setIsAccessLoading(false);
+    }
+  };
+
+  const handleChangeAccessPermission = async (
+    targetUserId: number,
+    newPermission: "OWNER" | "EDITOR" | "VIEWER"
+  ) => {
+    if (!note) return;
+
+    try {
+      await api.put(`/notes/${note.id}/access`, {
+        targetUserId,
+        permission: newPermission,
+      });
+
+      setNoteAccessList((prev) =>
+        prev.map((item) =>
+          item.userId === targetUserId
+            ? {
+              ...item,
+              permission: newPermission,
+            }
+            : item
+        )
+      );
+    } catch (error) {
+      console.error("권한 변경 실패:", error);
+      alert('권한 변경에 실패했습니다.');
+    }
+  };
+
+  const handleRemoveAccess = async (
+    targetUserId: number
+  ) => {
+    if (!note) return;
+
+    const confirmed = window.confirm(
+      "이 사용자의 노트 접근 권한을 삭제하시겠습니까?"
+    );
+
+    if (!confirmed) return;
+
+    try {
+      await api.delete(
+        `/notes/${note.id}/access/${targetUserId}`
+      );
+
+      setNoteAccessList((prev) =>
+        prev.filter(
+          (item) => item.userId !== targetUserId
+        )
+      );
+    } catch (error) {
+      console.error("권한 삭제 실패:", error);
+      alert("권한 삭제에 실패했습니다.");
+    }
+  };
+
+  const handlePermissionUserSearch = async () => {
+    if (!permissionSearchText.trim()) {
+      setPermissionSearchUsers([]);
+      return;
+    }
+
+    try {
+      const response = await api.get("/friends/search", {
+        params: {
+          keyword: permissionSearchText.trim(),
+        },
+      });
+
+      setPermissionSearchUsers(response.data);
+    } catch (error) {
+      console.error("권한 추가 사용자 검색 실패:", error);
+      alert("사용자 검색에 실패했습니다.");
+    }
+  };
+
+  const handleAddNoteAccess = async (
+    targetUserId: number
+  ) => {
+    if (!note) return;
+
+    try {
+      await api.put(`/notes/${note.id}/access`, {
+        targetUserId,
+        permission: invitePermissions[targetUserId] ?? "VIEWER",
+      });
+
+      await fetchNoteAccessList();
+
+      setInvitePermissions((prev) => {
+        const next = {...prev};
+        delete next[targetUserId];
+        return next;
+      });
+
+      alert("권한을 추가했습니다.");
+    } catch (error) {
+      console.error("권한 추가 실패:", error);
+      alert("권한 추가에 실패했습니다.");
+    }
+  };
 
   const handleDelete = async () => {
     const storedFavoriteNotes = localStorage.getItem("favoriteNotes");
@@ -741,7 +1167,9 @@ function NoteViewPage() {
   };
 
   const handleSave = async (pagesToSave?: NotePage[]) => {
-    if (!note) return;
+    if (!canEdit) { return; }
+
+    if (!note) { return; }
 
     try {
       const updatedPages = pagesToSave ?? getUpdatedPages();
@@ -1299,6 +1727,12 @@ function NoteViewPage() {
     }, 0);
   };
 
+  const permission = note?.permission;
+
+  const canEdit = permission === "OWNER" || permission === "EDITOR";
+
+  const canManagePermission = permission === "OWNER";
+
   return (
     <div className="page">
       <div className="layout">
@@ -1336,35 +1770,418 @@ function NoteViewPage() {
               {/* 뷰어 상단바 - 한 페이지 모드일 때만 */}
               {viewMode === "single" && (
                 <div className="note-view-topbar">
-                  <button
-                    type="button"
-                    className="note-view-edit-button"
-                    onClick={async () => {
-                      await handleSave();
+                  {canEdit && (
+                    <button
+                      type="button"
+                      className="note-view-edit-button"
+                      onClick={async () => {
+                        await handleSave();
 
-                      navigate(`/notes/${note.id}/edit`, {
-                        state: {
-                          note,
-                          initialPage: currentPageIndex + 1,
-                        },
-                      });
-                    }}
-                  >
-                    수정하기
-                  </button>
+                        navigate(`/notes/${note.id}/edit`, {
+                          state: {
+                            note,
+                            initialPage: currentPageIndex + 1,
+                          },
+                        });
+                      }}
+                    >
+                      수정하기
+                    </button>
+                  )}
 
                   <div className="note-view-title-bar">
-                    <span className="note-view-title-text">{note.title || "제목 없음"}</span>
+                    <span className="note-view-title-text">
+                      {note.title || "제목 없음"}
+                    </span>
+
                     <span className="note-view-divider">|</span>
+
                     <span className="note-view-page-info">
                       {renderPageJumpControl()}
                     </span>
+
+                    <div className="note-view-permission-wrap">
+                      <button
+                        type="button"
+                        className={`note-view-permission-button ${
+                          canManagePermission ? "manageable" : ""
+                        }`}
+                        onClick={async () => {
+                          if (!canManagePermission) return;
+
+                          if (!isPermissionMenuOpen) {
+                            await fetchNoteAccessList();
+                          }
+
+                          setIsPermissionMenuOpen((prev) => !prev);
+                        }}
+                      >
+                        {permission ?? "VIEWER"}
+                      </button>
+
+                      {isPermissionMenuOpen && canManagePermission && (
+                        <div className="note-view-permission-menu">
+
+                          <div className="note-view-permission-current">
+                            <strong>내 권한</strong>
+
+                            <div className="note-view-permission-current-row">
+                              <span>OWNER</span>
+                              <span>모든 권한이 가능합니다.</span>
+                            </div>
+                          </div>
+
+                          <div className="note-view-permission-divider" />
+
+                          <div className="note-view-permission-users">
+                            <strong>공유 사용자</strong>
+
+                            <div className="note-view-permission-search">
+                              <input
+                                type="text"
+                                value={permissionSearchText}
+                                placeholder="사용자를 검색하세요"
+                                onChange={(e) =>
+                                  setPermissionSearchText(e.target.value)
+                                }
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter") {
+                                    handlePermissionUserSearch();
+                                  }
+                                }}
+                              />
+
+                              <button
+                                type="button"
+                                onClick={handlePermissionUserSearch}
+                              >
+                                검색
+                              </button>
+                            </div>
+
+                            {permissionSearchUsers.length > 0 && (
+                              <div className="note-view-permission-search-results">
+                                {permissionSearchUsers.map((user) => {
+                                  const isAlreadyShared = noteAccessList.some(
+                                    (access) => Number(access.userId) === Number(user.userId)
+                                  );
+
+                                  return (
+                                    <div
+                                      key={user.userId}
+                                      className="note-view-permission-search-user"
+                                    >
+                                      <div className="note-view-permission-search-user-info">
+                                        <strong>{user.nickname}</strong>
+                                        <span>{user.email}</span>
+                                      </div>
+
+                                      <select
+                                        value={invitePermissions[user.userId] ?? "VIEWER"}
+                                        onChange={(e) =>
+                                          setInvitePermissions((prev) => ({
+                                            ...prev,
+                                            [user.userId]: e.target.value as 
+                                              | "OWNER"
+                                              | "EDITOR"
+                                              | "VIEWER",
+                                          }))
+                                        }
+                                        disabled={isAlreadyShared}
+                                      >
+                                        <option value="OWNER">공동 관리자</option>
+                                        <option value="EDITOR">편집 가능</option>
+                                        <option value="VIEWER">읽기 전용</option>
+                                      </select>
+
+                                      <button
+                                        type="button"
+                                        onClick={() => handleAddNoteAccess(user.userId)}
+                                        disabled={isAlreadyShared}
+                                      >
+                                        {isAlreadyShared ? "추가됨" : "추가"}
+                                      </button>
+                                    </div>
+                                  );  
+                                })}
+                              </div>
+                            )}
+
+                            <div className="note-view-permission-section-divider">
+                              <span>현재 공유 중</span>
+                            </div>
+
+                            {isAccessLoading ? (
+                              <div className="note-view-permission-empty">
+                                불러오는 중...
+                              </div>
+                            ) : noteAccessList.length === 0 ? (
+                              <div className="note-view-permission-empty">
+                                직접 공유된 사용자가 없습니다.
+                              </div>
+                            ) : (
+                              noteAccessList.map((access) => (
+                                <div
+                                  key={access.userId}
+                                  className="note-view-permission-user"
+                                >
+                                  <div className="note-view-permission-user-info">
+                                    <strong>{access.nickname}</strong>
+                                    <span>{access.email}</span>
+                                  </div>
+
+                                  <div className="note-view-permission-user-actions">
+                                    <select
+                                      value={access.permission}
+                                      onChange={(e) =>
+                                        handleChangeAccessPermission(
+                                          access.userId,
+                                          e.target.value as
+                                            | "OWNER"
+                                            | "EDITOR"
+                                            | "VIEWER"
+                                        )
+                                      }
+                                    >
+                                      <option value="OWNER">
+                                        공동 관리자
+                                      </option>
+
+                                      <option value="EDITOR">
+                                        편집 가능
+                                      </option>
+                                      
+                                      <option value="VIEWER">
+                                        읽기 전용
+                                      </option>
+                                    </select>
+
+                                    <button
+                                      type="button"
+                                      className="note-view-permission-delete"
+                                      onClick={() =>
+                                        handleRemoveAccess(access.userId)
+                                      }
+                                    >
+                                      삭제
+                                    </button>
+                                  </div>
+                                </div>
+                              ))
+                            )}
+                          </div>
+                        </div>
+                        )}
+                      </div>
                   </div>
+
+                  {/* 댓글 버튼 - 한 페이지 모드 */}
+                  <div className="note-view-comment-wrap">
+
+                        <button
+                          type="button"
+                          className={`note-view-comment-button ${isCommentOpen ? "active" : ""}`}
+                          onClick={() => {
+                            if (!isCommentOpen) {
+                              void fetchComments();
+                            }
+
+                            setIsCommentOpen((prev) => !prev);
+                          }}
+                          title="댓글"
+                        >
+                          <MessageSquare size={18} />
+                          <span>{comments.length}</span>
+                        </button>
+
+                        {/* 댓글창 */}
+                        {isCommentOpen && (
+                          <div className="note-view-comment-popup">
+                            <div className="note-view-comment-header">
+                              댓글
+                            </div>
+
+                            <div className="note-view-comment-list">
+                              {isCommentsLoading ? (
+                                <p>댓글을 불러오는 중입니다...</p>
+                              ) : comments.length === 0 ? (
+                                <p>아직 작성된 댓글이 없습니다.</p>
+                              ) : (
+                                comments.map((comment) => (
+                                  <div
+                                    key={comment.id}
+                                    className="note-view-comment-item"
+                                  >
+                                    <div className="note-view-comment-info">
+                                      <strong>{comment.nickname}</strong>
+
+                                      <span title= {new Date(comment.createdAt).toLocaleString("ko-KR")}>
+                                        {formatRelativeTime(comment.createdAt)}
+                                      </span>
+                                    </div>
+                                    
+                                    {editingCommentId === comment.id ? (
+                                      <div className="note-view-comment-edit">
+                                        <input
+                                          type="text"
+                                          value={editingCommentContent}
+                                          onChange={(e) =>
+                                            setEditingCommentContent(e.target.value)
+                                          }
+                                          maxLength={1000}
+                                        />
+
+                                        <button
+                                          type="button"
+                                          onClick={() => void handleUpdateComment(comment.id)}
+                                          disabled={
+                                            isCommentUpdating ||
+                                            !editingCommentContent.trim()
+                                          }
+                                        >
+                                          {isCommentUpdating ? "저장 중..." : "저장"}
+                                        </button>
+
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setEditingCommentId(null);
+                                            setEditingCommentContent("");
+                                          }}
+                                        >
+                                          취소
+                                        </button>
+                                      </div>
+                                    ) : (
+                                      <p>{comment.content}</p>
+                                    )}
+
+                                    {/* 본인 댓글에만 수정, 삭제 메뉴 표시 */}
+                                    {comment.editable && (
+                                      <div className="note-view-comment-menu-wrap">
+                                        <button
+                                          type="button"
+                                          className="note-view-comment-more-button"
+                                          onClick={(e) => {
+                                            if (openCommentMenuId === comment.id) {
+                                              setOpenCommentMenuId(null);
+                                              return;
+                                            }
+
+                                            const rect = e.currentTarget.getBoundingClientRect();
+
+                                            const menuWidth = 64;
+                                            const menuHeight = 72;
+
+                                            setCommentMenuPosition({
+                                              top:
+                                                rect.bottom + menuHeight + 4 <= window.innerHeight
+                                                  ? rect.bottom + 4
+                                                  : rect.top - menuHeight - 4,
+                                              left: Math.max(
+                                                4,
+                                                Math.min(rect.right - menuWidth, window.innerWidth - menuWidth - 4)
+                                              ),
+                                            });
+
+                                            setOpenCommentMenuId(comment.id);
+                                          }}
+                                          title="댓글 메뉴"
+                                        >
+                                          ...
+                                        </button>
+                                        
+                                        {openCommentMenuId === comment.id &&
+                                          createPortal(
+                                            <div
+                                              className="note-view-comment-menu"
+                                              style={{
+                                                top: commentMenuPosition.top,
+                                                left: commentMenuPosition.left,
+                                              }}
+                                            >
+                                              <button 
+                                                type="button"
+                                                onClick={() => {
+                                                  setEditingCommentId(comment.id);
+                                                  setEditingCommentContent(comment.content);
+                                                  setOpenCommentMenuId(null);
+                                                }}
+                                              >
+                                                수정
+                                              </button>
+                                              <button
+                                                type="button"
+                                                onClick={() => void handleDeleteComment(comment.id)}
+                                              >
+                                                삭제
+                                              </button>
+                                            </div>,
+                                            document.body
+                                          )
+                                        }
+
+                                      </div>
+                                    )}
+                                  </div>
+                                ))
+                              )}
+                            </div>
+
+                            <div className="note-view-comment-input">
+                              <input
+                                type="text"
+                                placeholder="글을 작성하세요."
+                                value={commentInput}
+                                maxLength={1000}
+                                onChange={(e) => setCommentInput(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                                    e.preventDefault();
+                                    void handleCreateComment();
+                                  }
+                                }}
+                                disabled={isCommentSubmitting}
+                              />
+                              <button 
+                                type="button"
+                                onClick={() => void handleCreateComment()}
+                                disabled={isCommentSubmitting || !commentInput.trim()}
+                                title="댓글 등록"  
+                              >
+                                ↵
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                  </div>
+
+                  {/* 좋아요 버튼 - 한 페이지 모드 */}
+                  <button
+                    type="button"
+                    className={`note-view-like-button ${isLiked ? "liked" : ""}`}
+                    onClick={() => void handleToggleLike()}
+                    disabled={isLikeLoading}
+                    aria-pressed={isLiked}
+                    title={isLiked ? "좋아요 취소" : "좋아요"}
+                  >
+                    <Heart
+                      size={18}
+                      fill={isLiked ? "currentColor" : "none"}
+                    />
+                    <span>{likeCount}</span>
+                  </button>
 
                   <button
                     type="button"
                     className="note-view-home-button"
-                    onClick={() => navigate("/")}
+                    onClick={() => {
+                      if (isFriendView && userId) {
+                        navigate(`/friend/${userId}`);
+                      } else {
+                        navigate("/");
+                      }
+                    }}
                     title="홈으로"
                   >
                     홈으로
@@ -1490,7 +2307,10 @@ function NoteViewPage() {
                                     maxWidth: `calc(100% - ${overlay.x}% - 42px)`,
                                   }}
                                   contentEditable={
-                                    isEditing && editTool === "text" && pageIndex === currentPageIndex
+                                    canEdit &&
+                                    isEditing &&
+                                    editTool === "text" &&
+                                    pageIndex === currentPageIndex 
                                   }
                                   suppressContentEditableWarning
                                   onClick={(e) => {
@@ -1602,10 +2422,10 @@ function NoteViewPage() {
                                 className={`note-view-canvas ${
                                   isEditing && editTool === "pen" ? "active" : ""
                                 }`}
-                                onPointerDown={handlePointerDown}
-                                onPointerMove={handlePointerMove}
-                                onPointerUp={handlePointerUp}
-                                onPointerCancel={handlePointerUp}
+                                onPointerDown={canEdit ? handlePointerDown : undefined}
+                                onPointerMove={canEdit ? handlePointerMove : undefined}
+                                onPointerUp={canEdit ? handlePointerUp : undefined}
+                                onPointerCancel={canEdit ? handlePointerUp : undefined}
                               />
                             )}
 
@@ -1698,18 +2518,392 @@ function NoteViewPage() {
 
                         {/* 실제 하단 툴바 내용 */}
                         <div className="note-view-floating-panel">
-                        {/* 1. 노트 정보 박스 */}
-                        <div className="note-view-bottom-info-box">
-                            <span className="note-view-title-text">
-                            {note.title || "제목 없음"}
-                            </span>
+                          {/* 두 페이지 모드 댓글 버튼 */}
+                          <div className="note-view-comment-wrap note-view-comment-double">
 
-                            <span className="note-view-divider">|</span>
+                            <button
+                              type="button"
+                              className={`note-view-comment-button ${isCommentOpen ? "active" : ""}`}
+                              onClick={() => {
+                                if (!isCommentOpen) {
+                                  void fetchComments();
+                                }
 
-                            <span className="note-view-page-info">
-                                {renderPageJumpControl()}
-                            </span>
-                        </div>
+                                setIsCommentOpen((prev) => !prev);
+                              }}
+                              title="댓글"
+                            >
+                              <MessageSquare size={18} />
+                              <span>{comments.length}</span>
+                            </button>
+
+                            {/* 두 페이지 모드 댓글창 */}
+                            {isCommentOpen && (
+                              <div className="note-view-comment-popup">
+                                <div className="note-view-comment-header">
+                                  댓글
+                                </div>
+
+                                <div className="note-view-comment-list">
+                                  {isCommentsLoading ? (
+                                    <p>댓글을 불러오는 중입니다...</p>
+                                  ) : comments.length === 0 ? (
+                                    <p>아직 작성된 댓글이 없습니다.</p>
+                                  ) : (
+                                    comments.map((comment) => (
+                                      <div
+                                        key={comment.id}
+                                        className="note-view-comment-item"  
+                                      >
+                                        {/* 작성자 및 작성 시간 */}
+                                        <div className="note-view-comment-info">
+                                          <strong>{comment.nickname}</strong>
+
+                                          <span title={new Date(comment.createdAt).toLocaleString("ko-KR")}>
+                                            {formatRelativeTime(comment.createdAt)}
+                                          </span>
+                                        </div>
+
+                                        {/* 댓글 수정 입력창 */}
+                                        {editingCommentId === comment.id ? (
+                                          <div className="note-view-comment-edit">
+                                            <input
+                                              type="text"
+                                              value={editingCommentContent}
+                                              onChange={(e) => setEditingCommentContent(e.target.value)}
+                                              maxLength={1000}
+                                            />
+                                            
+                                            <button
+                                              type="button"
+                                              onClick={() => void handleUpdateComment(comment.id)}
+                                              disabled={
+                                                isCommentUpdating ||
+                                                !editingCommentContent.trim()
+                                              }
+                                            >
+                                              {isCommentUpdating ? "저장 중..." : "저장"}
+                                            </button>
+
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                setEditingCommentId(null);
+                                                setEditingCommentContent("");
+                                              }}
+                                            >
+                                              취소
+                                            </button>
+                                          </div>
+                                        ) : (
+                                          <p>{comment.content}</p>
+                                        )}
+
+                                        {/* 본인 댓글에만 수정, 삭제 메뉴 표시 */}
+                                        {comment.editable && (
+                                          <div className="note-view-comment-menu-wrap">
+                                            <button
+                                              type="button"
+                                              className="note-view-comment-more-button"
+                                              onClick={(e) => {
+                                                if (openCommentMenuId === comment.id) {
+                                                  setOpenCommentMenuId(null);
+                                                  return;
+                                                }
+
+                                                const rect = e.currentTarget.getBoundingClientRect();
+
+                                                const menuWidth = 64;
+                                                const menuHeight = 72;
+
+                                                setCommentMenuPosition({
+                                                  top:
+                                                    rect.bottom + menuHeight + 4 <= window.innerHeight
+                                                      ? rect.bottom + 4
+                                                      : rect.top - menuHeight - 4,
+                                                  left: Math.max(
+                                                    4,
+                                                    Math.min(rect.right - menuWidth, window.innerWidth - menuWidth - 4)
+                                                  ),
+                                                });
+
+                                                setOpenCommentMenuId(comment.id);
+                                              }}
+                                              title="댓글 메뉴"
+                                            >
+                                              ...
+                                            </button>
+
+                                            {openCommentMenuId === comment.id &&
+                                              createPortal(
+                                                <div
+                                                  className="note-view-comment-menu"
+                                                  style={{
+                                                    top: commentMenuPosition.top,
+                                                    left: commentMenuPosition.left,
+                                                  }}
+                                                >
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                      setEditingCommentId(comment.id);
+                                                      setEditingCommentContent(comment.content);
+                                                      setOpenCommentMenuId(null);
+                                                    }}
+                                                  >
+                                                    수정
+                                                  </button>
+
+                                                  <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                      void handleDeleteComment(comment.id)
+                                                    }
+                                                  >
+                                                    삭제
+                                                  </button>
+                                                </div>,
+                                                document.body
+                                              )}
+                                          </div>
+                                        )}
+                                      </div>
+                                    ))
+                                  )}
+                                </div>
+                              
+                                {/* 댓글 작성 입력창 */}
+                                <div className="note-view-comment-input">
+                                  <input
+                                    type="text"
+                                    placeholder="글을 작성하세요."
+                                    value={commentInput}
+                                    maxLength={1000}
+                                    onChange={(e) => setCommentInput(e.target.value)}
+                                    onKeyDown={(e) => {
+                                      if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                                        e.preventDefault();
+                                        void handleCreateComment();
+                                      }
+                                    }}
+                                    disabled={isCommentSubmitting}
+                                  />
+
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleCreateComment()}
+                                    disabled={isCommentSubmitting || !commentInput.trim()}
+                                    title="댓글 등록"
+                                  >
+                                    ↵
+                                  </button>
+                                </div>
+                              </div>
+                              )}
+                            </div>
+
+                            {/* 좋아요 버튼 - 두 페이지 모드 */}
+                            <button
+                              type="button"
+                              className={`note-view-like-button note-view-like-double ${isLiked ? "liked" : ""}`}
+                              onClick={() => void handleToggleLike()}
+                              disabled={isLikeLoading}
+                              aria-pressed={isLiked}
+                              title={isLiked ? "좋아요 취소" : "좋아요"}
+                            >
+                              <Heart
+                                size={18}
+                                fill={isLiked ? "currentColor" : "none"}
+                              />
+                              <span>{likeCount}</span>
+                            </button>
+
+                            {/* 1. 노트 정보 박스 */}
+                            <div className="note-view-bottom-info-box">
+                              <span className="note-view-title-text">
+                                {note.title || "제목 없음"}
+                              </span>
+
+                              <span className="note-view-divider">|</span>
+
+                              <span className="note-view-page-info">
+                                  {renderPageJumpControl()}
+                              </span>
+
+                              <div className="note-view-permission-wrap">
+                                <button
+                                  type="button"
+                                  className={`note-view-permission-button ${
+                                    canManagePermission ? "manageable" : ""
+                                  }`}
+                                  onClick={async () => {
+                                    if (!canManagePermission) return;
+
+                                    if (!isPermissionMenuOpen) {
+                                      await fetchNoteAccessList();
+                                    }
+
+                                    setIsPermissionMenuOpen((prev) => !prev);
+                                  }}
+                                >
+                                  {permission ?? "VIEWER"}
+                                </button>
+
+                                {isPermissionMenuOpen && canManagePermission && (
+                                  <div className="note-view-permission-menu">
+
+                                    <div className="note-view-permission-current">
+                                      <strong>내 권한</strong>
+
+                                      <div className="note-view-permission-current-row">
+                                        <span>OWNER</span>
+                                        <span>모든 권한이 가능합니다.</span>
+                                      </div>
+                                    </div>
+
+                                    <div className="note-view-permission-divider" />
+
+                                    <div className="note-view-permission-users">
+                                      <strong>공유 사용자</strong>
+
+                                      <div className="note-view-permission-search">
+                                        <input
+                                          type="text"
+                                          value={permissionSearchText}
+                                          placeholder="사용자를 검색하세요"
+                                          onChange={(e) =>
+                                            setPermissionSearchText(e.target.value)
+                                          }
+                                          onKeyDown={(e) => {
+                                            if (e.key === "Enter") {
+                                              handlePermissionUserSearch();
+                                            }
+                                          }}
+                                        />
+
+                                        <button
+                                          type="button"
+                                          onClick={handlePermissionUserSearch}
+                                        >
+                                          검색
+                                        </button>
+                                      </div>
+
+                                      {permissionSearchUsers.length > 0 && (
+                                        <div className="note-view-permission-search-results">
+                                          {permissionSearchUsers.map((user) => {
+                                            const isAlreadyShared = noteAccessList.some(
+                                              (access) => Number(access.userId) === Number(user.userId)
+                                            );
+
+                                            return (
+                                              <div
+                                                key={user.userId}
+                                                className="note-view-permission-search-user"
+                                              >
+                                                <div className="note-view-permission-search-user-info">
+                                                  <strong>{user.nickname}</strong>
+                                                  <span>{user.email}</span>
+                                                </div>
+
+                                                <select
+                                                  value={invitePermissions[user.userId] ?? "VIEWER"}
+                                                  onChange={(e) =>
+                                                    setInvitePermissions((prev) => ({
+                                                      ...prev,
+                                                      [user.userId]: e.target.value as 
+                                                        | "OWNER"
+                                                        | "EDITOR"
+                                                        | "VIEWER",
+                                                    }))
+                                                  }
+                                                  disabled={isAlreadyShared}
+                                                >
+                                                  <option value="OWNER">공동 관리자</option>
+                                                  <option value="EDITOR">편집 가능</option>
+                                                  <option value="VIEWER">읽기 전용</option>
+                                                </select>
+
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handleAddNoteAccess(user.userId)}
+                                                  disabled={isAlreadyShared}
+                                                >
+                                                  {isAlreadyShared ? "추가됨" : "추가"}
+                                                </button>
+                                              </div>
+                                            );
+                                          })}
+                                        </div>
+                                      )}
+
+                                      <div className="note-view-permission-section-divider">
+                                        <span>현재 공유 중</span>
+                                      </div>
+
+                                      {isAccessLoading ? (
+                                        <div className="note-view-permission-empty">
+                                          불러오는 중...
+                                        </div>
+                                      ) : noteAccessList.length === 0 ? (
+                                        <div className="note-view-permission-empty">
+                                          직접 공유된 사용자가 없습니다.
+                                        </div>
+                                      ) : (
+                                        noteAccessList.map((access) => (
+                                          <div
+                                            key={access.userId}
+                                            className="note-view-permission-user"
+                                          >
+                                            <div className="note-view-permission-user-info">
+                                              <strong>{access.nickname}</strong>
+                                              <span>{access.email}</span>
+                                            </div>
+
+                                            <div className="note-view-permission-user-actions">
+                                              <select
+                                                value={access.permission}
+                                                onChange={(e) =>
+                                                  handleChangeAccessPermission(
+                                                    access.userId,
+                                                    e.target.value as
+                                                      | "OWNER"
+                                                      | "EDITOR"
+                                                      | "VIEWER"
+                                                  )
+                                                }
+                                              >
+                                                <option value="OWNER">
+                                                  공동 관리자
+                                                </option>
+
+                                                <option value="EDITOR">
+                                                  편집 가능
+                                                </option>
+                                                
+                                                <option value="VIEWER">
+                                                  읽기 전용
+                                                </option>
+                                              </select>
+
+                                              <button
+                                                type="button"
+                                                className="note-view-permission-delete"
+                                                onClick={() =>
+                                                  handleRemoveAccess(access.userId)
+                                                }
+                                              >
+                                                삭제
+                                              </button>
+                                            </div>
+                                          </div>
+                                        ))
+                                      )}
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+                          </div>
 
                         {/* 2. 가로 툴바 박스 */}
                         <div className="note-view-bottom-toolbar-box">
@@ -1718,6 +2912,7 @@ function NoteViewPage() {
                                 onClick={() => {
                                     setCurrentPageIndex(spreadStartIndex);
                                     setViewMode("single");
+                                    setIsCommentOpen(false);
                                     setIsToolbarOpen(true);
                                     setIsEditing(false);
                                     setEditTool(null);
@@ -1728,166 +2923,172 @@ function NoteViewPage() {
                                 <PanelTop />
                             </button>
 
-                            <button
-                            type="button"
-                            className={isEditing && editTool === "text" ? "active" : ""}
-                            onClick={() => {
-                                if (isEditing && editTool === "text") {
-                                setIsEditing(false);
-                                setEditTool(null);
-                                setSelectedTextOverlay(null);
-                                textRef.current?.blur();
-                                return;
-                                }
+                            {canEdit && (
+                              <>
+                                <button
+                                  type="button"
+                                  className={isEditing && editTool === "text" ? "active" : ""}
+                                  onClick={() => {
+                                      if (isEditing && editTool === "text") {
+                                      setIsEditing(false);
+                                      setEditTool(null);
+                                      setSelectedTextOverlay(null);
+                                      textRef.current?.blur();
+                                      return;
+                                      }
 
-                                setIsEditing(true);
-                                setEditTool("text");
-                                setShowDrawToolbar(false);
-                                setSelectedTextOverlay(null);
-                                textRef.current?.blur();
-                            }}
-                            title="텍스트 덧쓰기"
-                            >
-                            <Type />
-                            </button>
-
-                            <button
-                            type="button"
-                            className={isEditing && editTool === "pen" ? "active" : ""}
-                            onClick={() => {
-                                if (isEditing && editTool === "pen") {
-                                setIsEditing(false);
-                                setEditTool(null);
-                                setShowDrawToolbar(false);
-                                return;
-                                }
-
-                                setIsEditing(true);
-                                setEditTool("pen");
-                                setShowDrawToolbar(true);
-                            }}
-                            title="그리기 편집"
-                            >
-                            <PenTool />
-                            </button>
-
-                            {/* 드로잉 옵션 패널 (한 페이지 모드 우측 툴바와 동일) */}
-                            <div
-                              ref={drawToolbarRef}
-                              className={`note-create-draw-toolbar ${showDrawToolbar ? "open" : ""}`}
-                              onMouseDown={(e) => e.stopPropagation()}
-                              onClick={(e) => e.stopPropagation()}
-                            >
-                              <label className="note-create-draw-tool-field">
-                                <span>색상</span>
-                                <input
-                                  type="color"
-                                  value={drawColor}
-                                  onChange={(e) => {
-                                    setDrawColor(e.target.value);
-                                    setIsEraser(false);
+                                      setIsEditing(true);
+                                      setEditTool("text");
+                                      setShowDrawToolbar(false);
+                                      setSelectedTextOverlay(null);
+                                      textRef.current?.blur();
                                   }}
-                                />
-                              </label>
+                                  title="텍스트 덧쓰기"
+                                  >
+                                  <Type />
+                                </button>
 
-                              <label className="note-create-draw-tool-field">
-                                <span>굵기: {drawSize}</span>
-                                <input
-                                  type="range"
-                                  min="1"
-                                  max="20"
-                                  value={drawSize}
-                                  onChange={(e) => setDrawSize(Number(e.target.value))}
-                                />
-                              </label>
+                                <button
+                                    type="button"
+                                    className={isEditing && editTool === "pen" ? "active" : ""}
+                                    onClick={() => {
+                                        if (isEditing && editTool === "pen") {
+                                        setIsEditing(false);
+                                        setEditTool(null);
+                                        setShowDrawToolbar(false);
+                                        return;
+                                        }
 
-                              <button
-                                type="button"
-                                className="note-create-draw-button"
-                                onClick={() => setIsEraser((prev) => !prev)}
-                                style={{
-                                  backgroundColor: isEraser ? "#3e4a3e" : "transparent",
-                                  color: isEraser ? "#f5f4ed" : "#3e4a3e",
-                                }}
-                              >
-                                {isEraser ? "✏️ 그리기" : "지우개"}
-                              </button>
+                                        setIsEditing(true);
+                                        setEditTool("pen");
+                                        setShowDrawToolbar(true);
+                                    }}
+                                    title="그리기 편집"
+                                    >
+                                  <PenTool />
+                                </button>
 
-                              <button
-                                type="button"
-                                className="note-create-draw-button note-create-draw-clear"
-                                onClick={() => {
-                                  if (!window.confirm("그렸던 그림이 전체 삭제됩니다. 계속하시겠습니까?")) return;
+                                {/* 드로잉 옵션 패널 (한 페이지 모드 우측 툴바와 동일) */}
+                                <div
+                                  ref={drawToolbarRef}
+                                  className={`note-create-draw-toolbar ${showDrawToolbar ? "open" : ""}`}
+                                  onMouseDown={(e) => e.stopPropagation()}
+                                  onClick={(e) => e.stopPropagation()}
+                                >
+                                  <label className="note-create-draw-tool-field">
+                                    <span>색상</span>
+                                    <input
+                                      type="color"
+                                      value={drawColor}
+                                      onChange={(e) => {
+                                        setDrawColor(e.target.value);
+                                        setIsEraser(false);
+                                      }}
+                                    />
+                                  </label>
 
-                                  const canvas = canvasRef.current;
-                                  if (!canvas) return;
+                                  <label className="note-create-draw-tool-field">
+                                    <span>굵기: {drawSize}</span>
+                                    <input
+                                      type="range"
+                                      min="1"
+                                      max="20"
+                                      value={drawSize}
+                                      onChange={(e) => setDrawSize(Number(e.target.value))}
+                                    />
+                                  </label>
 
-                                  const ctx = canvas.getContext("2d");
-                                  if (!ctx) return;
+                                  <button
+                                    type="button"
+                                    className="note-create-draw-button"
+                                    onClick={() => setIsEraser((prev) => !prev)}
+                                    style={{
+                                      backgroundColor: isEraser ? "#3e4a3e" : "transparent",
+                                      color: isEraser ? "#f5f4ed" : "#3e4a3e",
+                                    }}
+                                  >
+                                    {isEraser ? "✏️ 그리기" : "지우개"}
+                                  </button>
 
-                                  ctx.clearRect(0, 0, canvas.width, canvas.height);
-                                  setIsDrawingDirty(true);
-                                  setIsDirty(true);
+                                  <button
+                                    type="button"
+                                    className="note-create-draw-button note-create-draw-clear"
+                                    onClick={() => {
+                                      if (!window.confirm("그렸던 그림이 전체 삭제됩니다. 계속하시겠습니까?")) return;
 
-                                  const nextPages = pages.map((page, index) =>
-                                    index === currentPageIndex
-                                      ? { ...page, drawingData: canvas.toDataURL("image/png") }
-                                      : page
-                                  );
+                                      const canvas = canvasRef.current;
+                                      if (!canvas) return;
 
-                                  applyPagesWithHistory(nextPages);
-                                }}
-                              >
-                                🗑️ 전체 지우기
-                              </button>
-                            </div>
+                                      const ctx = canvas.getContext("2d");
+                                      if (!ctx) return;
 
-                            <button
-                            type="button"
-                            className={canUndo ? "active" : ""}
-                            onClick={handleUndo}
-                            disabled={!canUndo}
-                            title="되돌리기"
-                            >
-                            <Undo2 />
-                            </button>
+                                      ctx.clearRect(0, 0, canvas.width, canvas.height);
+                                      setIsDrawingDirty(true);
+                                      setIsDirty(true);
 
-                            <button
-                              type="button"
-                              className={canRedo ? "active" : ""}
-                              onClick={handleRedo}
-                              disabled={!canRedo}
-                              title="다시 실행"
-                            >
-                            <Redo2 />
-                            </button>
+                                      const nextPages = pages.map((page, index) =>
+                                        index === currentPageIndex
+                                          ? { ...page, drawingData: canvas.toDataURL("image/png") }
+                                          : page
+                                      );
 
-                            <button
-                              type="button"
-                              title="저장"
-                              onClick={() => {
-                                  void handleSave();
-                              }}
-                            >
-                            <Save />
-                            </button>
+                                      applyPagesWithHistory(nextPages);
+                                    }}
+                                  >
+                                    🗑️ 전체 지우기
+                                  </button>
+                                </div>
+
+                                <button
+                                  type="button"
+                                  className={canUndo ? "active" : ""}
+                                  onClick={handleUndo}
+                                  disabled={!canUndo}
+                                  title="되돌리기"
+                                  >
+                                  <Undo2 />
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    className={canRedo ? "active" : ""}
+                                    onClick={handleRedo}
+                                    disabled={!canRedo}
+                                    title="다시 실행"
+                                  >
+                                  <Redo2 />
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    title="저장"
+                                    onClick={() => {
+                                        void handleSave();
+                                    }}
+                                  >
+                                  <Save />
+                                </button>
+                            </>
+                          )}
                         </div>
 
                         {/* 3. 수정하기 버튼 */}
-                        <button
-                            type="button"
-                            className="note-view-bottom-edit-button"
-                            onClick={() =>
-                              navigate(`/notes/${note.id}/edit`, {
-                                state: {
-                                  note,
-                                  initialPage: currentPageIndex + 1,
-                                },
-                              })
-                            }
-                          >
-                            수정하기
-                        </button>
+                        {canEdit && (
+                          <button
+                              type="button"
+                              className="note-view-bottom-edit-button"
+                              onClick={() =>
+                                navigate(`/notes/${note.id}/edit`, {
+                                  state: {
+                                    note,
+                                    initialPage: currentPageIndex + 1,
+                                  },
+                                })
+                              }
+                            >
+                              수정하기
+                          </button>
+                        )}
                         </div>
                     </div>
                     )}
@@ -1897,156 +3098,167 @@ function NoteViewPage() {
                 {viewMode === "single" && (
                   <div className="note-create-toolbar-wrap">
                     <div className="note-create-toolbar note-view-toolbar">
+                      
+                      {/* 두 페이지 보기 - 친구도 사용 가능 */}
                       <button
                         type="button"
-                        onClick={() => setViewMode("double")}
+                        onClick={() => {
+                          setIsCommentOpen(false);
+                          setViewMode("double");
+                        }}
                         title="두 페이지 보기"
                       >
                         <BookOpen />
                       </button>
 
-                      <button
-                        type="button"
-                        className={isEditing && editTool === "text" ? "active" : ""}
-                        onClick={() => {
-                          if (isEditing && editTool === "text") {
-                            setIsEditing(false);
-                            setEditTool(null);
-                            setSelectedTextOverlay(null);
-                            textRef.current?.blur();
-                            return;
-                          }
+                      {/* 편집 기능 - 작성자만 표시 */}
+                      {canEdit && (
+                        <>
+                          <button
+                            type="button"
+                            className={isEditing && editTool === "text" ? "active" : ""}
+                            onClick={() => {
+                              if (isEditing && editTool === "text") {
+                                setIsEditing(false);
+                                setEditTool(null);
+                                setSelectedTextOverlay(null);
+                                textRef.current?.blur();
+                                return;
+                              }
 
-                          setIsEditing(true);
-                          setEditTool("text");
-                          setShowDrawToolbar(false);
-                          setSelectedTextOverlay(null);
-                          textRef.current?.blur();
-                        }}
-                        title="텍스트 덧쓰기"
-                      >
-                        <Type />
-                      </button>
-
-                      <button
-                        type="button"
-                        className={isEditing && editTool === "pen" ? "active" : ""}
-                        onClick={() => {
-                          if (isEditing && editTool === "pen") {
-                            setIsEditing(false);
-                            setEditTool(null);
-                            setShowDrawToolbar(false);
-                            return;
-                          }
-
-                          setIsEditing(true);
-                          setEditTool("pen");
-                          setShowDrawToolbar(true);
-                        }}
-                        title="그리기 편집"
-                      >
-                        <PenTool />
-                      </button>
-
-                      <div
-                        ref={drawToolbarRef}
-                        className={`note-create-draw-toolbar ${showDrawToolbar ? "open" : ""}`}
-                        onMouseDown={(e) => e.stopPropagation()}
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <label className="note-create-draw-tool-field">
-                          <span>색상</span>
-                          <input
-                            type="color"
-                            value={drawColor}
-                            onChange={(e) => {
-                              setDrawColor(e.target.value);
-                              setIsEraser(false);
+                              setIsEditing(true);
+                              setEditTool("text");
+                              setShowDrawToolbar(false);
+                              setSelectedTextOverlay(null);
+                              textRef.current?.blur();
                             }}
-                          />
-                        </label>
+                            title="텍스트 덧쓰기"
+                          >
+                            <Type />
+                          </button>
 
-                        <label className="note-create-draw-tool-field">
-                          <span>굵기: {drawSize}</span>
-                          <input
-                            type="range"
-                            min="1"
-                            max="20"
-                            value={drawSize}
-                            onChange={(e) => setDrawSize(Number(e.target.value))}
-                          />
-                        </label>
+                          <button
+                            type="button"
+                            className={isEditing && editTool === "pen" ? "active" : ""}
+                            onClick={() => {
+                              if (isEditing && editTool === "pen") {
+                                setIsEditing(false);
+                                setEditTool(null);
+                                setShowDrawToolbar(false);
+                                return;
+                              }
+
+                              setIsEditing(true);
+                              setEditTool("pen");
+                              setShowDrawToolbar(true);
+                            }}
+                            title="그리기 편집"
+                          >
+                            <PenTool />
+                          </button>
+
+                        <div
+                          ref={drawToolbarRef}
+                          className={`note-create-draw-toolbar ${showDrawToolbar ? "open" : ""}`}
+                          onMouseDown={(e) => e.stopPropagation()}
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <label className="note-create-draw-tool-field">
+                            <span>색상</span>
+                            <input
+                              type="color"
+                              value={drawColor}
+                              onChange={(e) => {
+                                setDrawColor(e.target.value);
+                                setIsEraser(false);
+                              }}
+                            />
+                          </label>
+
+                          <label className="note-create-draw-tool-field">
+                            <span>굵기: {drawSize}</span>
+                            <input
+                              type="range"
+                              min="1"
+                              max="20"
+                              value={drawSize}
+                              onChange={(e) => setDrawSize(Number(e.target.value))}
+                            />
+                          </label>
+
+                          <button
+                            type="button"
+                            className="note-create-draw-button"
+                            onClick={() => setIsEraser((prev) => !prev)}
+                            style={{
+                              backgroundColor: isEraser ? "#3e4a3e" : "transparent",
+                              color: isEraser ? "#f5f4ed" : "#3e4a3e",
+                            }}
+                          >
+                            {isEraser ? "✏️ 그리기" : "지우개"}
+                          </button>
+
+                          <button
+                            type="button"
+                            className="note-create-draw-button note-create-draw-clear"
+                            onClick={() => {
+                              if (!window.confirm("그렸던 그림이 전체 삭제됩니다. 계속하시겠습니까?")) return;
+
+                              const canvas = canvasRef.current;
+                              if (!canvas) return;
+
+                              const ctx = canvas.getContext("2d");
+                              if (!ctx) return;
+
+                              ctx.clearRect(0, 0, canvas.width, canvas.height);
+                              setIsDrawingDirty(true);
+                              setIsDirty(true);
+
+                              const nextPages = pages.map((page, index) =>
+                                index === currentPageIndex
+                                  ? { ...page, drawingData: canvas.toDataURL("image/png") }
+                                  : page
+                              );
+
+                              applyPagesWithHistory(nextPages);
+                            }}
+                          >
+                            🗑️ 전체 지우기
+                          </button>
+                        </div>
 
                         <button
                           type="button"
-                          className="note-create-draw-button"
-                          onClick={() => setIsEraser((prev) => !prev)}
-                          style={{
-                            backgroundColor: isEraser ? "#3e4a3e" : "transparent",
-                            color: isEraser ? "#f5f4ed" : "#3e4a3e",
-                          }}
+                          className={canUndo ? "active" : ""}
+                          onClick={handleUndo}
+                          disabled={!canUndo}
+                          title="되돌리기"
                         >
-                          {isEraser ? "✏️ 그리기" : "지우개"}
+                          <Undo2 />
                         </button>
 
                         <button
                           type="button"
-                          className="note-create-draw-button note-create-draw-clear"
+                          className={canRedo ? "active" : ""}
+                          onClick={handleRedo}
+                          disabled={!canRedo}
+                          title="다시 실행"
+                        >
+                          <Redo2 />
+                        </button>
+
+                        <button
+                          type="button"
+                          title="저장"
                           onClick={() => {
-                            if (!window.confirm("그렸던 그림이 전체 삭제됩니다. 계속하시겠습니까?")) return;
-
-                            const canvas = canvasRef.current;
-                            if (!canvas) return;
-
-                            const ctx = canvas.getContext("2d");
-                            if (!ctx) return;
-
-                            ctx.clearRect(0, 0, canvas.width, canvas.height);
-                            setIsDrawingDirty(true);
-                            setIsDirty(true);
-
-                            const nextPages = pages.map((page, index) =>
-                              index === currentPageIndex
-                                ? { ...page, drawingData: canvas.toDataURL("image/png") }
-                                : page
-                            );
-
-                            applyPagesWithHistory(nextPages);
+                            void handleSave();
                           }}
                         >
-                          🗑️ 전체 지우기
+                          <Save />
                         </button>
-                      </div>
+                        </>
+                      )}
 
-                      <button
-                        type="button"
-                        className={canUndo ? "active" : ""}
-                        onClick={handleUndo}
-                        disabled={!canUndo}
-                        title="되돌리기"
-                      >
-                        <Undo2 />
-                      </button>
-
-                      <button
-                        type="button"
-                        className={canRedo ? "active" : ""}
-                        onClick={handleRedo}
-                        disabled={!canRedo}
-                        title="다시 실행"
-                      >
-                        <Redo2 />
-                      </button>
-
-                      <button
-                        type="button"
-                        title="저장"
-                        onClick={() => {
-                          void handleSave();
-                        }}
-                      >
-                        <Save />
-                      </button>
                     </div>
                   </div>
                 )}

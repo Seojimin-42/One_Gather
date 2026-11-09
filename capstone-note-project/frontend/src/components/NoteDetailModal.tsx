@@ -12,6 +12,8 @@ type Note = {
     createdAt?: string;
     updatedAt?: string;
     deleted?: boolean;
+
+    visibility?: "PRIVATE" | "FRIENDS" | "PUBLIC";
 };
 
 type CoverStyle = {
@@ -37,6 +39,8 @@ type NoteDetailModalProps = {
     
     onDelete: () => void;
     onShare: () => void | Promise<void>;
+
+
     shelfIndexes: ShelfIndex[];
     selectedShelfIndexId: number | null;
     onChangeShelfIndex: (shelfIndexId: number | null) => void;
@@ -60,9 +64,11 @@ function NoteDetailModal({ note, onClose, isTitleHidden, onToggleTitleHidden,
     const [selectedColor, setSelectedColor] = useState(normalizeHexColor(coverColor));
     const [opacity, setOpacity] = useState(coverOpacity);
     const [editedTitle, setEditedTitle] = useState(note.title);
+
     const [selectedImageUrl, setSelectedImageUrl] = useState<string | null>(
         coverImageUrl ?? null
         );
+
     const [selectedImagePublicId, setSelectedImagePublicId] = useState<string | null>(
         coverImagePublicId ?? null
     );
@@ -102,7 +108,7 @@ function NoteDetailModal({ note, onClose, isTitleHidden, onToggleTitleHidden,
         setOpacity(coverOpacity);
         setSelectedImageUrl(coverImageUrl ?? null);
         setSelectedImagePublicId(coverImagePublicId ?? null);
-    }, [note.title, coverColor, coverOpacity, coverImageUrl, coverImagePublicId, note.id]);
+    }, [note.title, note.visibility, coverColor, coverOpacity, coverImageUrl, coverImagePublicId, note.id]);
 
     const resetColor = () => {
         setSelectedImageUrl(null);

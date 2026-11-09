@@ -1,12 +1,13 @@
 /* 메인페이지 레이아웃 */
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "../contexts/AuthContext";
 import { api, API_BASE_URL } from "../api/api";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useParams } from "react-router-dom";
 
 import NoteDetailModal from "../components/NoteDetailModal";
 import CreateNoteModal from "../components/CreateNoteModal";
+import ImageSearchModal from "../components/ImageSearchModal";
 import AI_Assistant from "../components/AI_Assistant";
 import AccountButton from "../components/AccountButton";
 import Sidebar from "../components/Sidebar";
@@ -14,8 +15,10 @@ import Sidebar from "../components/Sidebar";
 /* 이미지 임포트 */
 import likedIcon from "../assets/icon/Liked.png";
 import unlikedIcon from "../assets/icon/UnLiked.png";
-import searchIcon from "../assets/icon/search.png"
-import viewDetailsIcon from "../assets/icon/view_details.png"
+import searchIcon from "../assets/icon/search.png";
+import galleryIcon from "../assets/icon/gallery.png";
+import viewDetailsIcon from "../assets/icon/view_details.png";
+import checkIcon from "../assets/icon/check(2).png";
 
 import "../styles/MainPage.css";
 
@@ -29,6 +32,8 @@ type Note = {
   updatedAt? : string;
   lastViewedAt?: string;
   deleted?: boolean;
+
+  visibility?: "PRIVATE" | "FRIENDS" | "PUBLIC";
 
   coverImageUrl?: string | null;
   coverStoragePath?: string | null;
@@ -74,10 +79,20 @@ function MainPage() {
   const [isCreateNoteModalOpen, setIsCreateNoteModalOpen] = useState(false);
   const [shareLink, setShareLink] = useState("");
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
+  const [isVisibilityMenuOpen, setIsVisibilityMenuOpen] = useState(false);
+  const [isImageSearchOpen, setIsImageSearchOpen] = useState(false);
 
   const { loginUser } = useAuth();
 
   const navigate = useNavigate();
+
+  const { userId } = useParams<{ userId: string }>();
+
+  const friendUserId = userId ? Number(userId) : null;
+
+  const isFriendView = friendUserId !== null;
+
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
   const MAIN_PAGE_STATE_KEY = "mainPageViewState";
 
@@ -93,18 +108,22 @@ function MainPage() {
       return;
     }
 
+    const notesApiUrl = 
+      isFriendView && friendUserId !== null
+        ? `/users/${friendUserId}/notes`
+        : "/notes";
+
     api
-      .get("/notes")
+      .get(notesApiUrl)
       .then((response) => {
-        console.log("=== /notes 응답 전체 ===", response.data);
-        if (response.data[0]) {
-          console.log("=== 첫 노트의 키들 ===", Object.keys(response.data[0]));
-          console.log("=== 첫 노트의 content ===", response.data[0].content);
-        }
+        console.log("=== 노트 목록 응답 ===", response.data);
         setNotes(response.data);
       })
-      .catch((error) => console.error("노트 목록 불러오기 실패:", error));
-  }, [loginUser]);
+      .catch((error) => {
+        console.error("노트 목록 불러오기 실패:", error);
+        setNotes([]);
+      })
+  }, [loginUser, isFriendView, friendUserId]);
 
   useEffect(() => {
     const storedCoverStyles = localStorage.getItem("noteCoverStyles");
@@ -115,6 +134,13 @@ function MainPage() {
   }, []);
 
   useEffect(() => {
+
+    if (isFriendView) {
+      setShelfIndexes([]);
+      setActiveShelfIndexId(null);
+      return;
+    }
+
     const fetchShelfIndexes = async () => {
       try {
         const response = await api.get("/shelf-indexes");
@@ -238,8 +264,11 @@ function MainPage() {
 
       const pageNotes = currentNotes.slice(startIndex, endIndex);
 
-      return [{ type: "add" }, ...pageNotes];
-    }, [currentNotes, currentPage]);
+      return isFriendView
+        ? pageNotes
+        : [{type: "add" }, ...pageNotes]
+
+    }, [currentNotes, currentPage, isFriendView]);
 
     const rows = useMemo<CardItem[][]>(() => {
       const result: CardItem[][] = [];
@@ -291,6 +320,15 @@ function MainPage() {
     };
 
     useEffect(() => {
+
+      if (isFriendView) {
+        setSearchText("");
+        setCurrentPage(1);
+        setActiveShelfIndexId(null);
+        window.scrollTo(0, 0);
+        return;
+      }
+
       const savedState = sessionStorage.getItem(MAIN_PAGE_STATE_KEY);
 
       if (!savedState) {
@@ -323,7 +361,7 @@ function MainPage() {
       } catch (error) {
         console.error("메인 페이지 상태 복원 실패:", error);
       }
-    }, []);
+    }, [isFriendView, friendUserId]);
 
     const handleAddShelfIndex = async () => {
       const trimmedName = window.prompt("추가할 인덱스 이름을 입력하세요.");
@@ -534,6 +572,34 @@ function MainPage() {
       }
   };
 
+  const handleChangeVisibility = async (
+    noteId: number,
+    visibility: "PRIVATE" | "FRIENDS" | "PUBLIC"
+  ) => {
+    try {
+      const response = await api.put(
+        `/notes/${noteId}/visibility`,
+        {
+          visibility,
+        }
+      );
+
+      const updatedNote: Note = response.data;
+
+      setNotes((prev) =>
+        prev.map((note) =>
+          note.id === noteId ? updatedNote : note
+        )
+      );
+
+      setSelectedNote(updatedNote);
+
+    } catch (error) {
+      console.error("공개 범위 변경 실패:", error);
+      alert("공개 범위 변경에 실패했습니다.");
+    }
+  };
+
   const handleShareNote = async (noteId: number) => {
     try {
       const response = await api.post(`/notes/${noteId}/share`);
@@ -600,17 +666,42 @@ function MainPage() {
           <div className="topbar">
             <div className="search-box">
               <input
+                ref={searchInputRef}
                 type="text"
                 placeholder="원하는 노트를 검색하세요"
                 value={searchText}
                 onChange={(e) => setSearchText(e.target.value)}
-                />
-              
-              <img
-                className="search-icon"
-                src={searchIcon}
-                alt="검색"
               />
+
+              <div className="search-actions">
+                <button
+                  type="button"
+                  className="search-action-button"
+                  title="이미지로 노트 검색"
+                  aria-label="이미지로 노트 검색"
+                  onClick={() => setIsImageSearchOpen(true)}
+                >
+                  <img
+                    className="gallery-icon"
+                    src={galleryIcon}
+                    alt=""
+                  />
+                </button>
+
+                <button
+                  type="button"
+                  className="search-action-button"
+                  title="텍스트 검색"
+                  aria-label="텍스트 검색"
+                  onClick={() => searchInputRef.current?.focus()}
+                >
+                  <img
+                    className="search-icon"
+                    src={searchIcon}
+                    alt=""
+                  />
+                </button>
+              </div>
             </div>
 
             <AccountButton />
@@ -634,27 +725,31 @@ function MainPage() {
                         {index.name.length > 10 ? index.name.slice(0, 10) + "⋯" : index.name}
                       </button>
 
-                      <button
-                        className="shelf-index-delete-button"
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleDeleteShelfIndex(index.id);
-                        }}
-                      >
-                        ×
+                      {!isFriendView && (
+                        <button
+                          className="shelf-index-delete-button"
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleDeleteShelfIndex(index.id);
+                          }}
+                        >
+                          ×
                       </button>
+                      )}
                     </div>
                 ))}
               </div>
 
-              <button
-                className="shelf-index-tab add-tab"
-                type="button"
-                onClick={handleAddShelfIndex}
-              >
-                +
-              </button>
+              {!isFriendView && (
+                <button
+                  className="shelf-index-tab add-tab"
+                  type="button"
+                  onClick={handleAddShelfIndex}
+                >
+                  +
+                </button>
+              )}
             </div>
 
             <section className="content">
@@ -696,29 +791,42 @@ function MainPage() {
                         className="note-card"
                         onClick={() => {
                           saveMainPageState();
-                          navigate(`/notes/${note.id}`);
+                          
+                          if (isFriendView && friendUserId !== null) {
+                            navigate(`/friend/${friendUserId}/notes/${note.id}`);
+                          } else {
+                            navigate(`/notes/${note.id}`);
+                          }
                         }}
                         role="button"
                         tabIndex={0}
                         onKeyDown={(e) => {
                           if (e.key === "Enter" || e.key === " ") {
                             saveMainPageState();
-                            navigate(`/notes/${note.id}`);
+
+                            if (isFriendView && friendUserId !== null) {
+                              navigate(`/friend/${friendUserId}/notes/${note.id}`);
+                            } else {
+                              navigate(`/notes/${note.id}`);
+                            }
                           }
                         }}
                       >
+                      {!isFriendView && (
                         <button
                           className={`favorite-button ${isFavorite(note.id) ? "is-favorite" : ""}`}
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
                             toggleFavorite(note);
-                          }}>
+                          }}
+                        >
                             <img
                               src = {isFavorite(note.id) ? likedIcon : unlikedIcon}
                               alt = "즐겨찾기"
                             />
                         </button>
+                      )}
 
                         <div 
                           className="note-cover"
@@ -742,16 +850,18 @@ function MainPage() {
                           )}
                         </div>
 
-                        <button
-                          className="more-button"
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setSelectedNote(note);
-                          }}
+                        {!isFriendView && (
+                          <button
+                            className="more-button"
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedNote(note);
+                            }}
                           >
                             <img src={viewDetailsIcon} alt="더보기"/>
                         </button>
+                        )}
                       </div>
                     );
                   })}
@@ -833,16 +943,121 @@ function MainPage() {
                   />
                 </div>
 
-                <div className="share-link-actions">
-                  <button type="button" onClick={handleCopyShareLink}>
-                    복사
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setIsShareModalOpen(false)}
-                  >
-                    닫기
-                  </button>
+                <div className="share-link-bottom-row">
+                  <div className="share-visibility-setting">
+                    {selectedNote && (
+                      <div className="share-visibility-area">
+
+                        {isVisibilityMenuOpen && (
+                          <div className="share-visibility-menu">
+
+                            <button
+                              type="button"
+                              className="share-visibility-option"
+                              onClick={async () => {
+                                await handleChangeVisibility(
+                                  selectedNote.id,
+                                  "PRIVATE"
+                                );
+                                setIsVisibilityMenuOpen(false);
+                              }}
+                            >
+                              <div className="share-visibility-option-text">
+                                <strong>비공개</strong>
+                                <span>본인만 노트를 열람할 수 있습니다.</span>
+                              </div>
+
+                              {selectedNote.visibility === "PRIVATE" && (
+                                <img
+                                  src={checkIcon}
+                                  alt="선택됨"
+                                  className="share-visibility-check-icon"
+                                />
+                              )}
+                            </button>
+
+                            <button
+                              type="button"
+                              className="share-visibility-option"
+                              onClick={async () => {
+                                await handleChangeVisibility(
+                                  selectedNote.id,
+                                  "FRIENDS"
+                                );
+                                setIsVisibilityMenuOpen(false);
+                              }}
+                            >
+                              <div className="share-visibility-option-text">
+                                <strong>친구 공개</strong>
+                                <span>친구로 등록된 사용자만 노트를 열람할 수 있습니다.</span>
+                              </div>
+
+                              {selectedNote.visibility === "FRIENDS" && (
+                                <img
+                                  src={checkIcon}
+                                  alt="선택됨"
+                                  className="share-visibility-check-icon"
+                                />
+                              )}
+                            </button>
+
+                            <button
+                              type="button"
+                              className="share-visibility-option"
+                              onClick={async () => {
+                                await handleChangeVisibility(
+                                  selectedNote.id,
+                                  "PUBLIC"
+                                );
+                                setIsVisibilityMenuOpen(false);
+                              }}
+                            >
+                              <div className="share-visibility-option-text">
+                                <strong>전체 공개</strong>
+                                <span>모든 사용자가 노트를 열람할 수 있습니다.</span>
+                              </div>
+
+                              {selectedNote.visibility === "PUBLIC" && (
+                                <img
+                                  src={checkIcon}
+                                  alt="선택됨"
+                                  className="share-visibility-check-icon"
+                                />
+                              )}
+                            </button>
+                          </div>
+                        )}
+
+                        <button
+                          type="button"
+                          className={`share-visibility-toggle ${
+                            isVisibilityMenuOpen ? "open" : ""
+                          }`}
+                          onClick={() => 
+                            setIsVisibilityMenuOpen((prev) => !prev)
+                            }
+                          >
+                            공개 범위 설정
+                          <span>
+                            {isVisibilityMenuOpen ? "▼" : "▲"}
+                          </span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                    
+
+                  <div className="share-link-actions">
+                    <button type="button" onClick={handleCopyShareLink}>
+                      복사
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setIsShareModalOpen(false)}
+                    >
+                      닫기
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -860,6 +1075,13 @@ function MainPage() {
           </section>
           </div>
         </main>
+
+        {isImageSearchOpen && (
+          <ImageSearchModal
+            onClose={() => setIsImageSearchOpen(false)}
+          />
+        )}
+
         {loginUser && (
           <AI_Assistant 
             noteContent=""

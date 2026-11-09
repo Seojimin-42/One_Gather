@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../contexts/AuthContext";
+import { api } from "../api/api";
 
 import "../styles/MyPage.css";
 import "../styles/FriendListPage.css";
@@ -10,6 +11,20 @@ import searchIcon from "../assets/icon/search.png";
 import AccountButton from "../components/AccountButton";
 import AI_Assistant from "../components/AI_Assistant";
 import Sidebar from "../components/Sidebar";
+
+type FriendUser = {
+    requestId: number;
+    userId: number;
+    nickname: string;
+    email: string;
+};
+
+type FriendRequest = {
+    requestId: number;
+    userId: number;
+    nickname: string;
+    email: string;
+}
 
 function FriendListPage() {
     const { loginUser } = useAuth();
@@ -21,49 +36,150 @@ function FriendListPage() {
     const [friendCurrentPage, setFriendCurrentPage] = useState(1);
     const [requestCurrentPage, setRequestCurrentPage] = useState(1);
 
+    const [friends, setFriends] = useState<FriendUser[]>([]);
+    const [friendRequests, setFriendRequests] = useState<FriendRequest[]>([]);
+
+
     const ITEMS_PER_PAGE = 10;
 
-    const mockFriends = [
-        {
-            id: 1,
-            nickname: "친구 A",
-        },
-    ];
+    const filteredFriends = friends.filter((friend) =>
+        friend.nickname
+            .toLowerCase()
+            .includes(friendSearchText.trim().toLowerCase())
+    );
 
     const friendTotalPages = Math.max(
         1,
-        Math.ceil(mockFriends.length / ITEMS_PER_PAGE)
+        Math.ceil(filteredFriends.length / ITEMS_PER_PAGE)
     );
 
     const friendStartIndex = (friendCurrentPage - 1) * ITEMS_PER_PAGE;
 
     const friendEndIndex = friendStartIndex + ITEMS_PER_PAGE;
 
-    const pagedFriends = mockFriends.slice(
+    const pagedFriends = filteredFriends.slice(
         friendStartIndex,
         friendEndIndex
     );
 
-    const mockFriendRequests = [
-        {
-            id: 1,
-            nickname: "친구 A",
-        },
-    ];
-
     const requestTotalPages = Math.max(
         1,
-        Math.ceil(mockFriendRequests.length / ITEMS_PER_PAGE)
+        Math.ceil(friendRequests.length / ITEMS_PER_PAGE)
     );
 
     const requestStartIndex = (requestCurrentPage - 1) * ITEMS_PER_PAGE;
 
     const requestEndIndex = requestStartIndex + ITEMS_PER_PAGE;
 
-    const pagedFriendRequests = mockFriendRequests.slice(
+    const pagedFriendRequests = friendRequests.slice(
         requestStartIndex,
         requestEndIndex
     );
+
+    // 실제 api 불러옴.
+    useEffect(() => {
+        // 로그아웃 상태라면 기존 사용자 데이터 초기화
+        if (!loginUser) {
+            setFriends([]);
+            setFriendRequests([]);
+            setFriendSearchText("");
+            setSearchText("");
+            setFriendCurrentPage(1);
+            setRequestCurrentPage(1);
+            return;
+        }
+
+        const fetchFriendData = async () => {
+            try {
+                const [friendsResponse, requestsResponse] =
+                    await Promise.all([
+                        api.get("/friends"),
+                        api.get("/friends/requests"),
+                    ]);
+
+                setFriends(friendsResponse.data);
+                setFriendRequests(requestsResponse.data);
+
+            } catch (error) {
+                console.error("친구 데이터 조회 실패:", error);
+            }
+        };
+
+        fetchFriendData();
+    }, [loginUser]);
+
+    // 친구 해제 함수
+    const handleRemoveFriend = async (userId: number) => {
+        const confirmed = window.confirm(
+            "친구를 해제하시겠습니까?"
+        );
+
+        if (!confirmed) return;
+
+        try {
+            await api.delete(`/friends/${userId}`);
+
+            setFriends((prev) =>
+                prev.filter((friend) => friend.userId !== userId)
+            );
+
+            alert("친구를 해제했습니다.");
+        } catch (error) {
+            console.error("친구 해제 실패:", error);
+            alert("친구 해제에 실패했습니다.");
+        }
+    };
+
+    // 친구 요청 수락 함수
+    const handleAcceptRequest = async (requestId: number) => {
+        try {
+            await api.post(
+                `/friends/requests/${requestId}/accept`
+            );
+
+            const acceptedRequest = friendRequests.find(
+                (request) => request.requestId === requestId
+            );
+
+            if (acceptedRequest) {
+                setFriends((prev) => [
+                    ...prev,
+                    acceptedRequest,
+                ]);
+            }
+
+            setFriendRequests((prev) =>
+                prev.filter(
+                    (request) => request.requestId !== requestId
+                )
+            );
+
+            alert("친구 요청을 수락했습니다.");
+        } catch (error) {
+            console.error("친구 요청 수락 실패:", error);
+            alert("친구 요청 수락에 실패했습니다.");
+        }
+    };
+
+    // 친구 요청 거절 함수
+    const handleRejectRequest = async (requestId: number) => {
+        try {
+            await api.delete(
+                `/friends/requests/${requestId}/reject`
+            );
+
+            setFriendRequests((prev) =>
+                prev.filter(
+                    (request) => request.requestId !== requestId
+                )
+            );
+
+            alert("친구 요청을 거절했습니다.");
+        } catch (error) {
+            console.error("친구 요청 거절 실패:", error);
+            alert("친구 요청 거절에 실패했습니다.");
+        }
+    };
 
     return (
         <div className="page">
@@ -128,9 +244,10 @@ function FriendListPage() {
                                 type="text"
                                 placeholder="찾으시는 사용자를 검색하세요"
                                 value={friendSearchText}
-                                onChange={(e) =>
-                                    setFriendSearchText(e.target.value)
-                                }
+                                onChange={(e) => {
+                                    setFriendSearchText(e.target.value);
+                                    setFriendCurrentPage(1);
+                                }}
                             />
 
                             <button 
@@ -144,7 +261,7 @@ function FriendListPage() {
                         <h3 className="friend-list-result-summary">
                             친구 검색결과 : 총{" "}
                             <span className="friend-result-count">
-                                {mockFriends.length}
+                                {filteredFriends.length}
                             </span>
                             건
                         </h3>
@@ -159,7 +276,7 @@ function FriendListPage() {
 
                             {pagedFriends.map((friend) => (
                                 <div
-                                    key={friend.id}
+                                    key={friend.userId}
                                     className="friend-list-row"
                                 >
                                     <span className="friend-list-name">
@@ -170,6 +287,7 @@ function FriendListPage() {
                                         <button
                                             type="button"
                                             className="friend-remove-button"
+                                            onClick={() => handleRemoveFriend(friend.userId)}
                                         >
                                             - 해제하기
                                         </button>
@@ -179,6 +297,7 @@ function FriendListPage() {
                                         <button
                                             type="button"
                                             className="friend-list-profile-button"
+                                            onClick={() => navigate(`/friend/${friend.userId}`)}
                                         >
                                             ←  보러가기
                                         </button>
@@ -240,7 +359,7 @@ function FriendListPage() {
 
                                 {pagedFriendRequests.map((request) => (
                                     <div
-                                        key={request.id}
+                                        key={request.requestId}
                                         className="friend-request-row"
                                     >
                                         <span className="friend-request-name">
@@ -252,6 +371,9 @@ function FriendListPage() {
                                             <button
                                                 type="button"
                                                 className="friend-accept-button"
+                                                onClick={() =>
+                                                    handleAcceptRequest(request.requestId)
+                                                }
                                             >
                                                 수락
                                             </button>
@@ -259,6 +381,9 @@ function FriendListPage() {
                                             <button
                                                 type="button"
                                                 className="friend-reject-button"
+                                                onClick={() =>
+                                                    handleRejectRequest(request.requestId)
+                                                }
                                             >
                                                 거절
                                             </button>

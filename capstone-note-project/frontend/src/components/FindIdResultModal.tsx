@@ -2,7 +2,7 @@ import logo from "../assets/logo.png";
 
 import "../styles/FindIdResultModal.css";
 
-import checkIcon from "../assets/icon/check.png";
+import checkIcon from "../assets/icon/check(1).png";
 
 type FindIdResultModalProps = {
     onClose: () => void;

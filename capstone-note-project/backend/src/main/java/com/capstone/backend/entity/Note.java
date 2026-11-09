@@ -47,6 +47,10 @@ public class Note {
     @Column(nullable = false)
     private Boolean shared = false;
 
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false)
+    private NoteVisibility visibility = NoteVisibility.PRIVATE;
+
     @Column(name = "pages_json", columnDefinition = "LONGTEXT")
     private String pagesJson;
 

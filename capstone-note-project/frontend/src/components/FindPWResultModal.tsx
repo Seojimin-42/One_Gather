@@ -1,7 +1,7 @@
 import "../styles/FindPWResultModal.css";
 
 import logo from "../assets/logo.png";
-import checkIcon from "../assets/icon/check.png";
+import checkIcon from "../assets/icon/check(1).png";
 
 type FindPWResultModalProps = {
     onClose: () => void;
