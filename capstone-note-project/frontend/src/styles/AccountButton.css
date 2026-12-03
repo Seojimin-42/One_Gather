@@ -27,3 +27,12 @@
   height: 28px;
   object-fit: contain;
 }
+
+/* 비로그인 상태의 계정 버튼 */
+.account-button.account-guest {
+  width: 124px;
+  min-width: 124px;
+  box-sizing: border-box;
+  justify-content: center;
+  margin-right: 25px;
+}

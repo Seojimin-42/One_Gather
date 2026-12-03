@@ -3,6 +3,7 @@ package com.capstone.backend.service;
 import com.capstone.backend.dto.NoteLikeResponseDto;
 import com.capstone.backend.entity.Note;
 import com.capstone.backend.entity.NoteLike;
+import com.capstone.backend.entity.NotificationType;
 import com.capstone.backend.entity.User;
 import com.capstone.backend.repository.NoteLikeRepository;
 import com.capstone.backend.repository.NoteRepository;
@@ -19,6 +20,7 @@ public class NoteLikeService {
     private final NoteRepository noteRepository;
     private final UserRepository userRepository;
     private final NoteService noteService;
+    private final NotificationService notificationService;
 
     // 좋아요 등록 또는 취소
     @Transactional
@@ -33,12 +35,22 @@ public class NoteLikeService {
 
         noteLikeRepository.findByNote_IdAndUser_Id(noteId, userId)
                 .ifPresentOrElse(
+                        // 좋아요가 이미 존재하면 취소
                         noteLikeRepository::delete,
+                        // 좋아요가 없다면 새로 등록
                         () -> {
                             NoteLike noteLike = new NoteLike();
                             noteLike.setNote(note);
                             noteLike.setUser(user);
                             noteLikeRepository.save(noteLike);
+                            
+                            // 좋아요 등록 시 노트 소유자에게 알림 생성
+                            notificationService.createNotification(
+                                    note.getUser().getId(),
+                                    userId,
+                                    noteId,
+                                    NotificationType.LIKE
+                            );
                         }
                 );
 

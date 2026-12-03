@@ -21,10 +21,18 @@ spring:
       chat: openai
       embedding: ollama
 
+    chat:
+      memory:
+        repository:
+          jdbc:
+            initialize-schema: never
+            platform: mysql
+
     openai:
       api-key: ${OPEN_API_KEY}
       base-url: https://api.groq.com/openai/v1
       chat:
+        replay-reasoning-content: false
         options:
           model: openai/gpt-oss-120b
 
@@ -33,6 +41,28 @@ spring:
       embedding:
         options:
           model: bge-m3
+          
+    # MCP Client - 외부 도구 호출
+    mcp:
+      client:
+        enabled: true
+        name: onegather-mcp-client
+        version: 1.0.0
+        type: SYNC
+        request-timeout: 120s
+        toolcallback:
+          enabled: true
+        stdio:
+          connections:
+            context7:
+              command: cmd.exe
+              args:
+                - /c
+                - npx
+                - -y
+                - "@upstash/context7-mcp"
+              env:
+                CONTEXT7_API_KEY: ${CONTEXT7_API_KEY}
 
 app:
   pgvector:
@@ -48,3 +78,10 @@ cloudinary:
 
 server:
   port: 80
+
+# Spring AI Advisor 로그 설정
+logging:
+  level:
+    org.springframework.ai.chat.client.advisor: DEBUG
+    org.springframework.ai.mcp: DEBUG
+    io.modelcontextprotocol: DEBUG

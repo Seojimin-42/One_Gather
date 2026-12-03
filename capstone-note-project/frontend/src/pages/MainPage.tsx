@@ -11,6 +11,7 @@ import ImageSearchModal from "../components/ImageSearchModal";
 import AI_Assistant from "../components/AI_Assistant";
 import AccountButton from "../components/AccountButton";
 import Sidebar from "../components/Sidebar";
+import NotificationBell from "../components/NotificationBell";
 
 /* 이미지 임포트 */
 import likedIcon from "../assets/icon/Liked.png";
@@ -76,6 +77,10 @@ function MainPage() {
   const [noteCoverStyles, setNoteCoverStyles] = useState<Record<number, CoverStyle>>({});
   const [shelfIndexes, setShelfIndexes] = useState<ShelfIndex[]>([]);
   const [activeShelfIndexId, setActiveShelfIndexId] = useState<number | null>(null);
+  
+  // AI 내부 도구 호출 완료 후 데이터 갱신
+  const [refreshKey, setRefreshKey] = useState(0);
+  
   const [isCreateNoteModalOpen, setIsCreateNoteModalOpen] = useState(false);
   const [shareLink, setShareLink] = useState("");
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
@@ -123,7 +128,7 @@ function MainPage() {
         console.error("노트 목록 불러오기 실패:", error);
         setNotes([]);
       })
-  }, [loginUser, isFriendView, friendUserId]);
+  }, [loginUser, isFriendView, friendUserId, refreshKey]);
 
   useEffect(() => {
     const storedCoverStyles = localStorage.getItem("noteCoverStyles");
@@ -135,23 +140,39 @@ function MainPage() {
 
   useEffect(() => {
 
-    if (isFriendView) {
+    if (!loginUser || isFriendView) {
       setShelfIndexes([]);
       setActiveShelfIndexId(null);
       return;
     }
 
+    let cancelled = false;
+
     const fetchShelfIndexes = async () => {
       try {
         const response = await api.get("/shelf-indexes");
-        setShelfIndexes(response.data);
+
+        console.log("=== 인덱스 조회 결과 ===");
+        console.log("로그인 사용자 ID:", loginUser.id);
+        console.log("인덱스 목록:", response.data);
+
+        if (!cancelled) {
+          setShelfIndexes(response.data);
+        }
       } catch (error) {
-        console.error("인덱스 목록 불러오기 실패", error);
+        if (!cancelled) {
+          console.error("인덱스 목록 불러오기 실패", error);
+          setShelfIndexes([]);
+        }
       }
     };
 
     fetchShelfIndexes();
-  }, []);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [loginUser?.id, isFriendView, refreshKey]);
 
   // 최근 노트 본 노트 조회
   useEffect(() => {
@@ -704,13 +725,14 @@ function MainPage() {
               </div>
             </div>
 
+            <NotificationBell />
             <AccountButton />
           </div>
 
           <div className="content-wrapper">
             <div className="shelf-index-tabs">
                 <div className="shelf-index-list">
-                  {shelfIndexes.map((index) => (
+                  {loginUser && !isFriendView && shelfIndexes.map((index) => (
                     <div key={index.id} className="shelf-index-tab-wrapper">
                       <button
                         className={`shelf-index-tab ${
@@ -741,7 +763,7 @@ function MainPage() {
                 ))}
               </div>
 
-              {!isFriendView && (
+              {loginUser && !isFriendView && (
                 <button
                   className="shelf-index-tab add-tab"
                   type="button"
@@ -1085,7 +1107,9 @@ function MainPage() {
         {loginUser && (
           <AI_Assistant 
             noteContent=""
-            userId={loginUser.id} 
+            userId={loginUser.id}
+            isFriendView={isFriendView}
+            onToolsComplete={() => setRefreshKey((prev) => prev + 1)} 
           />
         )}
       </div>

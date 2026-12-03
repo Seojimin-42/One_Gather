@@ -18,7 +18,7 @@ repositories {
 }
 
 ext {
-	set('springAiVersion', "2.0.1")
+	set('springAiVersion', "2.0.2")
 }
 
 dependencies {
@@ -53,7 +53,16 @@ dependencies {
 
 	implementation 'org.springframework.boot:spring-boot-starter-webflux'
 
+	// chat Memory MySQL 저장
+	implementation 'org.springframework.ai:spring-ai-starter-model-chat-memory-repository-jdbc'
+
 	runtimeOnly 'org.postgresql:postgresql'
+
+	// Modular RAG
+	implementation 'org.springframework.ai:spring-ai-rag'
+
+	// MCP Client - 외부 도구 호출
+	implementation 'org.springframework.ai:spring-ai-starter-mcp-client-webflux'
 }
 
 dependencyManagement {

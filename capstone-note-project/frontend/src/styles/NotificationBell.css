@@ -1,0 +1,291 @@
+
+/* 알림 버튼 및 팝업 기준 위치 */
+.notification-container {
+  position: relative;
+  flex-shrink: 0;
+}
+
+/* 종 버튼 - 기본 상태 */
+
+.notification-bell-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+
+  width: 65px;
+  height: 55px;
+  padding: 0 10px;
+  box-sizing: border-box;
+
+  background-color: #ffffff;
+  color: #BDAF7B;
+  border: 2px solid #BDAF7B;
+  border-radius: 6px;
+
+  cursor: pointer;
+}
+
+/* 종 버튼 - 클릭 상태 */
+.notification-bell-button.active {
+  background-color: #BDAF7B;
+  color: #ffffff;
+}
+
+/* 알림 개수 */
+.notification-bell-button span {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+/* 알림 팝업 */
+.notification-popup {
+  position: absolute;
+  top: calc(100% + 5px);
+  right: 0;
+
+  width: 350px;
+  min-height: 200px;
+
+  background-color: rgba(245, 244, 236, 0.96);
+  border: 1px solid #8D917B;
+  border-radius: 5px;
+
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+  z-index: 1000;
+}
+
+/* 팝업 상단 */
+.notification-popup-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+
+  height: 42px;
+  padding: 0 15px;
+
+  color: #3E4A3E;
+  font-size: 15px;
+  font-weight: 700;
+
+  border-bottom: 1px solid #8D917B;
+}
+
+/* 설정 및 뒤로가기 버튼 */
+.notification-header-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  padding: 4px;
+  background: transparent;
+  border: none;
+  color: #3E4A3E;
+
+  cursor: pointer;
+}
+
+/* 팝업 내용 */
+.notification-popup-content {
+  padding: 12px 15px;
+}
+
+
+.notification-placeholder {
+  margin: 0;
+  color: #687064;
+  font-size: 14px;
+  line-height: 2.5;
+}
+
+/* 알림 설정 항목 */
+.notification-setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+
+  min-height: 42px;
+  padding: 0 10px;
+}
+
+/* 알림 설정 글자 */
+.notification-setting-label {
+  color: #3E4A3E;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+/* 토글 버튼 기본 형태 */
+.notification-setting-toggle {
+  display: flex;
+  align-items: center;
+
+  width: 42px;
+  height: 24px;
+  padding: 2px;
+
+  border: 1px solid #3E4A3E;
+  border-radius: 20px;
+  cursor: pointer;
+
+  transition: background-color 0.2s;
+}
+
+/* OFF */
+.notification-setting-toggle.off {
+  background-color: #F5F4EC;
+  justify-content: flex-start;
+}
+
+/* ON */
+.notification-setting-toggle.on {
+  background-color: #607D6A;
+  justify-content: flex-end;
+}
+
+/* 토글 내부 원형 버튼 */
+.notification-setting-toggle-thumb {
+  display: block;
+
+  width: 18px;
+  height: 18px;
+
+  background-color: #ffffff;
+  border: 1px solid #3E4A3E;
+  border-radius: 50%;
+}
+
+/* 저장 중 중복 클릭 방지 */
+.notification-setting-toggle:disabled {
+  cursor: wait;
+}
+
+/* 알림 목록 */
+.notification-list {
+  display: flex;
+  flex-direction: column;
+  max-height: none;
+  overflow: visible;
+}
+
+/* 개별 알림 */
+.notification-item {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+
+  padding: 10px 5px;
+  border-bottom: 1px solid #D6D3C8;
+}
+
+
+.notification-item:last-child {
+  border-bottom: none;
+}
+
+/* 클릭 가능한 알림 본문 */
+.notification-item-clickable {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+
+  background: transparent;
+  border: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.notification-item-clickable:disabled {
+  cursor: default;
+}
+
+/* 더보기 버튼 영역 */
+.notification-item-actions {
+  position: relative;
+  flex-shrink: 0;
+}
+
+/* 알림 제목 및 시간 */
+.notification-item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+/* ··· 버튼 */
+.notification-more-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  width: 28px;
+  height: 26px;
+  padding: 0;
+
+  background: transparent;
+  border: none;
+  color: #3E4A3E;
+
+  cursor: pointer;
+}
+
+/* 삭제 메뉴 */
+.notification-item-menu {
+  position: absolute;
+  top: 27px;
+  right: 0;
+
+  min-width: 60px;
+  padding: 4px;
+
+  background-color: #F5F4EC;
+  border: 2px solid rgba(216, 90, 90, 0.7);
+  border-radius: 4px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
+
+  z-index: 100;
+}
+
+/* 삭제 버튼 */
+.notification-delete-button {
+  width: 100%;
+  padding: 5px 10px;
+
+  background: transparent;
+  border: none;
+
+  color: #D85A5A;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.notification-delete-button:hover {
+  background-color: #EEECE1;
+}
+
+.notification-item-title {
+  color: #3E4A3E;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.notification-item-time {
+  color: #687064;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+/* 알림 설명 */
+.notification-item-message {
+  margin: 6px 0 0;
+  color: #687064;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+/* 이미 읽은 알림의 제목과 설명만 흐리게 */
+.notification-item.read .notification-item-clickable {
+  opacity: 0.6;
+}

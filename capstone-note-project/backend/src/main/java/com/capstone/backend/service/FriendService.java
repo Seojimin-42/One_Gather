@@ -4,11 +4,13 @@ import com.capstone.backend.dto.FriendResponseDto;
 import com.capstone.backend.dto.FriendSearchResponseDto;
 import com.capstone.backend.entity.Friend;
 import com.capstone.backend.entity.FriendStatus;
+import com.capstone.backend.entity.NotificationType;
 import com.capstone.backend.entity.User;
 import com.capstone.backend.repository.FriendRepository;
 import com.capstone.backend.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -19,7 +21,9 @@ public class FriendService {
 
     private final FriendRepository friendRepository;
     private final UserRepository userRepository;
+    private final NotificationService notificationService;
 
+    @Transactional
     public void sendFriendRequest(Long requesterId, Long receiverId) {
 
         // 자기 자신에게 친구 요청 금지
@@ -63,6 +67,14 @@ public class FriendService {
 
         // DB 저장
         friendRepository.save(friend);
+
+        // 친구 요청을 받은 사용자에게 알림 생성
+        notificationService.createNotification(
+                receiverId,                         // 친구 요청 수신자
+                requesterId,                        // 친구 요청 발신자
+                null,                               // 친구 요청은 노트와 무관
+                NotificationType.FRIEND_REQUEST     // 친구 요청 알림
+        );
     }
 
     public List<FriendResponseDto> getReceivedFriendRequests(Long receiverId) {

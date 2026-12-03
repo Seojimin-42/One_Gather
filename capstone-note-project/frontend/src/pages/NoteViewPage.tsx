@@ -635,6 +635,49 @@ function NoteViewPage() {
   useEffect(() => {
     noteRef.current = note;
   }, [note]);
+
+  // AI 내부 도구 호출 완료 후 노트 정보 갱신
+  const handleToolsComplete = async () => {
+      if (!id || !noteRef.current) return;
+
+      const currentNoteId = Number(id);
+
+      try {
+          const noteApiUrl =
+              isFriendView
+                  ? `/users/${userId}/notes/${id}`
+                  : `/notes/${id}`;
+
+          const response = await api.get<Note>(noteApiUrl, {
+              headers: {
+                  "Cache-Control": "no-cache",
+                  "Pragma": "no-cache"
+              },
+          });
+
+          const fetchedNote = response.data;
+
+          // 다른 노트로 이동한 경우 갱신하지 않음
+          if (noteRef.current?.id !== currentNoteId ||
+              fetchedNote.id !== currentNoteId) {
+              return;
+          }
+
+          // 기존 페이지 데이터는 유지하고 노트 정보만 갱신
+          const updatedNote = {
+              ...noteRef.current,
+              title: fetchedNote.title,
+              updatedAt: fetchedNote.updatedAt,
+              permission: fetchedNote.permission,
+          };
+
+          noteRef.current = updatedNote;
+          setNote(updatedNote);
+
+      } catch (error) {
+          console.error("AI 도구 호출 후 노트 정보 갱신 실패:", error);
+      }
+  };
  
   useEffect(() => {
     if (isFriendView) { return; }
@@ -1175,7 +1218,6 @@ function NoteViewPage() {
       const updatedPages = pagesToSave ?? getUpdatedPages();
 
       const payload = {
-        title: note.title,
         contentHtml: updatedPages[0]?.contentHtml ?? "",
         content: updatedPages[0]?.contentHtml ?? "",
         pages: updatedPages,
@@ -1185,10 +1227,14 @@ function NoteViewPage() {
 
       await api.put(`/notes/${note.id}`, payload);
 
+      const latestNote = noteRef.current;
+
+      if (!latestNote || latestNote.id !== note.id) return;
+
       const updatedNote = {
-        ...note,
-        ...payload,
-        updatedAt: new Date().toISOString(),
+          ...latestNote,
+          ...payload,
+          updatedAt: new Date().toISOString(),
       };
 
       const currentSavedPage = updatedPages[currentPageIndex];
@@ -1732,6 +1778,9 @@ function NoteViewPage() {
   const canEdit = permission === "OWNER" || permission === "EDITOR";
 
   const canManagePermission = permission === "OWNER";
+
+  // AI 챗봇 노트 관리 기능 제한
+  const isToolsRestricted = permission !== "OWNER" && permission !== "EDITOR";
 
   return (
     <div className="page">
@@ -3272,10 +3321,14 @@ function NoteViewPage() {
               )}
         </main>
 
-        {loginUser && (
-          <AI_Assistant 
+        {loginUser && note.id === Number(id) && (
+          <AI_Assistant
+            key={note.id}
             noteContent={aiNoteContent}
             userId={loginUser.id}
+            noteId={note.id}
+            isFriendView={isToolsRestricted}
+            onToolsComplete={handleToolsComplete}
           />
         )}
         

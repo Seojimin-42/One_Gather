@@ -1,3 +1,5 @@
+// 이미지 임베딩 및 유사 이미지 검색
+
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../contexts/AuthContext";

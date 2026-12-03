@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useLocation } from "react-router-dom";
 import { useAuth } from "../contexts/AuthContext";
 import { api } from "../api/api";
 
@@ -30,6 +30,7 @@ function FriendListPage() {
     const { loginUser } = useAuth();
 
     const navigate = useNavigate();
+    const location = useLocation();
 
     const [searchText, setSearchText] = useState("");
     const [friendSearchText, setFriendSearchText] = useState("");
@@ -107,6 +108,19 @@ function FriendListPage() {
 
         fetchFriendData();
     }, [loginUser]);
+
+    // 친구 요청 알림으로 이동한 경우 해당 영역으로 스크롤
+    useEffect(() => {
+        if (location.hash !== "#friend-requests") return;
+
+        const requestSection = document.getElementById("friend-requests");
+
+        requestSection?.scrollIntoView({
+            behavior: "smooth",
+            block: "start",
+        });
+
+    }, [location.hash]);
 
     // 친구 해제 함수
     const handleRemoveFriend = async (userId: number) => {
@@ -343,7 +357,11 @@ function FriendListPage() {
                             </div>
                         </div>
 
-                        <section className="friend-request-section">
+                        <section 
+                            id="friend-requests"
+                            className="friend-request-section"
+                            style={{ scrollMarginTop: "80px" }}
+                        >
                             
                             <h3 className="friend-request-title">
                                 친구 요청

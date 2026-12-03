@@ -4,6 +4,7 @@ import com.capstone.backend.dto.NoteCommentRequestDto;
 import com.capstone.backend.dto.NoteCommentResponseDto;
 import com.capstone.backend.entity.Note;
 import com.capstone.backend.entity.NoteComment;
+import com.capstone.backend.entity.NotificationType;
 import com.capstone.backend.entity.User;
 import com.capstone.backend.repository.NoteCommentRepository;
 import com.capstone.backend.repository.NoteRepository;
@@ -24,6 +25,7 @@ public class NoteCommentService {
     private final NoteRepository noteRepository;
     private final UserRepository userRepository;
     private final NoteService noteService;
+    private final NotificationService notificationService;
 
     // 댓글 작성
     @Transactional
@@ -48,6 +50,14 @@ public class NoteCommentService {
         comment.setContent(content);
 
         NoteComment savedComment = noteCommentRepository.save(comment);
+
+        // 댓글 작성 시 노트 소유자에게 알림 생성
+        notificationService.createNotification(
+                note.getUser().getId(),     // 알림 수신자
+                loginUserId,                // 댓글 작성자
+                noteId,                     // 댓글이 작성된 노트
+                NotificationType.COMMENT    // 댓글 알림 유형
+        );
 
         return new NoteCommentResponseDto(savedComment, loginUserId);
     }

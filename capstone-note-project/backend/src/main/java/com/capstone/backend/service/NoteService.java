@@ -289,6 +289,50 @@ public class NoteService {
         return new NoteResponseDto(updatedNote);
     }
 
+    // 노트 제목 변경
+    @Transactional
+    public NoteResponseDto updateNoteTitle(Long id, Long userId, String title) {
+
+        Note note = noteRepository
+                .findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("노트를 찾을 수 없습니다."));
+
+        // 노트 접근 권한 확인
+        NotePermission permission = getNotePermission(userId, note);
+
+        if (permission != NotePermission.OWNER && permission != NotePermission.EDITOR) {
+            throw new IllegalArgumentException("노트 제목을 변경할 권한이 없습니다.");
+        }
+
+        if (note.isDeleted()) {
+            throw new IllegalArgumentException("휴지통에 있는 노트입니다.");
+        }
+
+        if (title == null || title.isBlank()) {
+            throw new IllegalArgumentException("노트 제목이 비어있습니다.");
+        }
+
+        title = title.trim();
+
+        if (title.length() > 255) {
+            throw new IllegalArgumentException("노트 제목은 255자 이하여야 합니다.");
+        }
+
+        String oldTitle = note.getTitle();
+
+        note.setTitle(title);
+
+        Note updatedNote = noteRepository.save(note);
+
+        // 노트 제목이 변경된 경우 벡터 저장소 갱신
+        if (!Objects.equals(oldTitle, updatedNote.getTitle())) {
+            deleteNoteVector(updatedNote.getId(), updatedNote.getUser().getId());
+            saveNoteVector(updatedNote);
+        }
+
+        return new NoteResponseDto(updatedNote, permission);
+    }
+
     // id로 노트 찾고 삭제
     public void deleteNote(Long id, Long userId) {
         Note note = noteRepository.findByIdAndUser_Id(id, userId)
@@ -495,14 +539,19 @@ public class NoteService {
                         new IllegalArgumentException("노트가 없습니다.")
                 );
 
+        // 휴지통에 있는 노트 확인
+        if (note.isDeleted()) {
+            throw new IllegalArgumentException("휴지통에 있는 노트입니다.");
+        }
+
         if (shelfIndexId == null) {
             note.setShelfIndex(null);
         } else {
             ShelfIndex shelfIndex =
-                    shelfIndexRepository.findById(shelfIndexId)
+                    shelfIndexRepository.findByIdAndUser_Id(shelfIndexId, userId)
                         .orElseThrow(() ->
                                 new IllegalArgumentException(
-                                        "인덱스가 없습니다."
+                                        "인덱스가 없거나 접근 권한이 없습니다."
                                 )
                         );
             note.setShelfIndex(shelfIndex);
@@ -514,6 +563,7 @@ public class NoteService {
     // 노트 복제 (사본 만들기)
     @Transactional
     public NoteResponseDto duplicateNote(Long noteId, Long targetShelfIndexId, Long userId) {
+
         Note original = noteRepository
                 .findByIdAndUser_Id(noteId, userId)
                 .orElseThrow(() ->
@@ -522,13 +572,41 @@ public class NoteService {
                         )
                 );
 
+        return copyNote(original, targetShelfIndexId, userId);
+    }
+
+    // 공유 노트 복제 (공동 OWNER)
+    @Transactional
+    public NoteResponseDto duplicateSharedNote(Long noteId, Long userId) {
+
+        Note original = noteRepository.findById(noteId)
+                .orElseThrow(() -> new IllegalArgumentException("원본 노트를 찾을 수 없습니다."));
+
+
+        NotePermission permission = getNotePermission(userId, original);
+
+        if (permission != NotePermission.OWNER) {
+            throw new IllegalArgumentException("노트를 복제할 권한이 없습니다.");
+        }
+
+        // 공유 노트의 사본은 본인 계정에 분류 없이 저장
+        return copyNote(original, null, userId);
+    }
+
+    // 노트 복제 공통 처리
+    private NoteResponseDto copyNote(Note original, Long targetShelfIndexId, Long userId) {
+
         if (original.isDeleted()) {
             throw new IllegalArgumentException("휴지통에 있는 노트는 복제할 수 없습니다.");
         }
 
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new IllegalArgumentException("사용자를 찾을 수 없습니다."));
+
         Note copy = new Note();
 
-        copy.setUser(original.getUser());
+        // 복제를 요청한 사용자에게 사본 저장
+        copy.setUser(user);
 
         // 제목: 원본 + " (사본)"
         copy.setTitle((original.getTitle() != null ? original.getTitle() : "제목 없음") + " (사본)");
@@ -548,14 +626,16 @@ public class NoteService {
 
         // 분류(shelfIndex): 요청에서 받은 값 사용
         if (targetShelfIndexId != null) {
-            ShelfIndex shelfIndex = shelfIndexRepository.findById(targetShelfIndexId)
-                    .orElseThrow(() -> new IllegalArgumentException("인덱스가 없습니다."));
+            ShelfIndex shelfIndex = shelfIndexRepository
+                    .findByIdAndUser_Id(targetShelfIndexId, userId)
+                    .orElseThrow(() -> new IllegalArgumentException("인덱스가 없거나 접근 권한이 없습니다."));
             copy.setShelfIndex(shelfIndex);
         } else {
             copy.setShelfIndex(null);
         }
 
         // 공유/삭제 상태는 초기화 (사본은 새 노트로 시작)
+        copy.setVisibility(NoteVisibility.PRIVATE);
         copy.setShared(false);
         copy.setShareId(null);
         copy.setDeleted(false);
@@ -574,7 +654,7 @@ public class NoteService {
                 )
         );
 
-        return new NoteResponseDto(saved);
+        return new NoteResponseDto(saved, NotePermission.OWNER);
     }
 
     private void saveNoteVector(Note note) {
@@ -722,6 +802,32 @@ public class NoteService {
                 )
                 .map(NoteAccess::getPermission)
                 .orElse(null);
+    }
+
+    // Tool Calling - 현재 노트 권한 확인
+    public NotePermission getToolNotePermission(Long noteId, Long userId) {
+        Note note = noteRepository.findById(noteId)
+                .orElseThrow(() -> new IllegalArgumentException("노트를 찾을 수 없습니다."));
+
+        if (note.isDeleted()) {
+            throw new IllegalArgumentException("휴지통에 있는 노트입니다.");
+        }
+
+        NotePermission permission = getNotePermission(userId, note);
+
+        // 직접 부여된 권한이 없으면 도구 호출 제한
+        return permission != null
+                ? permission
+                : NotePermission.VIEWER;
+    }
+
+    // Tool Calling - 노트 최초 작성자 확인
+    public boolean isOriginalOwner(Long noteId, Long userId) {
+
+        return noteRepository
+                .findByIdAndUser_Id(noteId, userId)
+                .filter(note -> !note.isDeleted())
+                .isPresent();
     }
 
     @Transactional

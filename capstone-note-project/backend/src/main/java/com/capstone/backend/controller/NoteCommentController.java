@@ -3,6 +3,7 @@ package com.capstone.backend.controller;
 import com.capstone.backend.dto.NoteCommentRequestDto;
 import com.capstone.backend.dto.NoteCommentResponseDto;
 import com.capstone.backend.service.NoteCommentService;
+import com.capstone.backend.service.NotificationService;
 import jakarta.servlet.http.HttpSession;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;

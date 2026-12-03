@@ -42,6 +42,40 @@
   letter-spacing: -0.3px;
 }
 
+/* 초기 메뉴의 제목만 오른쪽으로 이동 */
+.ai-chat-title-menu {
+  display: inline-block;
+  transform: translateX(10px);
+}
+
+.ai-chat-header-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.ai-chat-back {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  border: none;
+  background: transparent;
+  padding: 0;
+
+  color: #3e4a3e;
+  cursor: pointer;
+
+  transition: opacity 0.2s ease;
+
+  /* 뒤로가기 버튼을 아래로 이동 */
+  transform: translateY(1.5px);
+}
+
+.ai-chat-back:hover {
+  opacity: 0.6;
+}
+
 .ai-chat-close {
   border: none;
   background: transparent;
@@ -104,13 +138,21 @@
   line-height: 1.4;
 }
 
+
 .ai-chat-menu {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
 
-  margin-top: 25px;
-  margin-left: 8px;
+  margin-top: 22px;
+  margin-left: 0;
+
+  padding: 12px;
+
+  background-color: rgba(250, 247, 239, 0.45);
+
+  border: 1px solid #ded8c9;
+  border-radius: 16px;
 
   position: relative;
   z-index: 2;
@@ -119,13 +161,12 @@
 .ai-chat-menu button {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 14px;
 
   width: 100%;
-  max-width: 470px;
   box-sizing: border-box;
 
-  padding: 8px 14px;
+  padding: 6px 8px;
 
   border: none;
   border-radius: 10px;
@@ -133,20 +174,83 @@
   background: transparent;
   cursor: pointer;
 
-  font-size: 18px;
-  color: #4a5548;
+  text-align: left;
+  font-size: 17px;
+  font-weight: 500;
+  color: #3e4a3e;
 
   transition: background-color 0.2s ease;
 }
 
 .ai-chat-menu button:hover {
-  background-color: rgba(209, 194, 141, 0.45);
+  background-color: rgba(209, 194, 141, 0.15);
 }
 
+/* 기존 PNG 아이콘 */
 .ai-chat-menu button img {
-  width: 34px;
-  height: 34px;
+  width: 42px;
+  height: 42px;
+
+  padding: 8px;
+  box-sizing: border-box;
+
   object-fit: contain;
+
+  background-color: #e8e8df;
+  border-radius: 14px;
+
+  flex-shrink: 0;
+}
+
+/* 키보드 포커스 표시 */
+.ai-chat-menu button:focus-visible {
+  outline: 2px solid #8f9b7c;
+  outline-offset: 2px;
+}
+
+/* 마우스 클릭 시 기본 포커스 테두리 제거 */
+.ai-chat-menu button:focus:not(:focus-visible) {
+  outline: none;
+}
+
+/* 이전 대화 보기 및 노트 관리 아이콘 */
+.ai-chat-history-button svg,
+.ai-chat-tools-button svg {
+  width: 42px;
+  height: 42px;
+
+  padding: 8px;
+  box-sizing: border-box;
+
+  background-color: #e8e8df;
+  border-radius: 14px;
+
+  color: #3e4a3e;
+  flex-shrink: 0;
+}
+
+/* 이전 대화 보기 구분선 */
+.ai-chat-menu .ai-chat-history-button {
+  position: relative;
+  
+  margin-top: 18px;
+  padding: 6px 8px;
+
+  border: none;
+  border-radius: 10px;
+}
+
+/* 구분선을 버튼과 분리 */
+.ai-chat-menu .ai-chat-history-button::before {
+  content: "";
+
+  position: absolute;
+  top: -12px;
+  left: 0;
+  right: 0;
+
+  height: 1px;
+  background-color: #d5d0c4;
 }
 
 .ai-chat-background-character {
@@ -164,7 +268,7 @@
   display: block;
   object-fit: contain;
 
-  opacity: 0.45;
+  opacity: 0.35;
 
   z-index: 1;
   pointer-events: none;
@@ -268,21 +372,250 @@
 }
 
 .ai-character-button {
+  position: relative;
+  width: 100px;
+  height: 100px;
+
   border: none;
   background: transparent;
   padding: 0;
   cursor: pointer;
+
+   /* 버튼 전체를 부드럽게 이동 */
+  transition: transform 0.6s ease-in-out;
 }
 
+/* 두 캐릭터 이미지 공통 설정 */
 .ai-character-button img {
+  position: absolute;
+  top: 0;
+  left: 0;
+
   width: 100px;
   height: 100px;
   object-fit: contain;
 
-  transition: transform 0.3s ease;
   filter: drop-shadow(0 8px 6px rgba(0, 0, 0, 0.5));
+
+  /* 이미지가 부드럽게 바뀌도록 설정 */
+  transition: opacity 0s;
 }
 
+/* 기본 캐릭터 */
+.ai-character-default {
+  opacity: 1;
+}
+
+/* 웃는 캐릭터는 기본적으로 숨김 */
+.ai-character-smile {
+  opacity: 0;
+}
+
+/* 마우스를 올리면 기본 캐릭터 숨김 */
+.ai-character-button:hover .ai-character-default {
+  opacity: 0;
+}
+
+/* 마우스를 올리면 웃는 캐릭터 표시 */
+.ai-character-button:hover .ai-character-smile {
+  opacity: 1;
+}
+
+/* 기존 위로 올라가는 애니메이션 유지 */
 .ai-character-button:hover img {
   transform: translateY(-10px);
+}
+
+/* 챗봇 헤더 왼쪽 영역 */
+.ai-chat-header-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+/* 뒤로가기 버튼 */
+.ai-chat-back {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  border: none;
+  background: transparent;
+  padding: 0;
+
+  color: #3e4a3e;
+  cursor: pointer;
+
+  transition: opacity 0.2s ease;
+}
+
+/* 마우스 호버 */
+.ai-chat-back:hover:not(:disabled) {
+  opacity: 0.6;
+}
+
+/* 답변 생성 중 비활성화 */
+.ai-chat-back:disabled {
+  opacity: 0.3;
+  cursor: not-allowed;
+}
+
+/* 답변 생성 중 전송 버튼 비활성화 */
+.ai-chat-send-button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* AI 챗봇 Markdown 출력 */
+.ai-markdown {
+    min-width: 0;
+    max-width: 100%;
+    font-size: inherit;
+    line-height: 1.65;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.ai-markdown p {
+    margin: 8px 0;
+    white-space: pre-wrap;
+}
+
+.ai-markdown h1,
+.ai-markdown h2,
+.ai-markdown h3,
+.ai-markdown h4,
+.ai-markdown h5,
+.ai-markdown h6 {
+    color: #3E4A3E;
+    font-weight: 700;
+    line-height: 1.4;
+    margin: 12px 0 8px;
+}
+
+.ai-markdown h1 {
+    font-size: 20px;
+}
+
+.ai-markdown h2 {
+    font-size: 18px;
+}
+
+.ai-markdown h3 {
+    font-size: 16px;
+}
+
+.ai-markdown h4,
+.ai-markdown h5,
+.ai-markdown h6 {
+    font-size: 14px;
+}
+
+.ai-markdown strong {
+    font-weight: 700;
+}
+
+.ai-markdown > :first-child {
+    margin-top: 0;
+}
+
+.ai-markdown > :last-child {
+    margin-bottom: 0;
+}
+
+/* Markdown 목록 */
+.ai-markdown ul,
+.ai-markdown ol {
+    margin: 8px 0;
+    padding-left: 22px;
+}
+
+.ai-markdown ul {
+    list-style-type: disc;
+}
+
+.ai-markdown ol {
+    list-style-type: decimal;
+}
+
+.ai-markdown li {
+    margin: 4px 0;
+}
+
+.ai-markdown li p {
+    margin: 0;
+}
+
+/* Markdown 인라인 코드 */
+.ai-markdown code {
+    font-family: Consolas, monospace;
+    font-size: 12px;
+    background-color: #ECEEE8;
+    color: #3E4A3E;
+    padding: 2px 5px;
+    border-radius: 4px;
+}
+
+/* Markdown 코드 블록 */
+.ai-markdown pre {
+    background-color: #ECEEE8;
+    padding: 12px;
+    margin: 10px 0;
+    border-radius: 8px;
+    max-width: 100%;
+    overflow-x: auto;
+    white-space: pre;
+}
+
+.ai-markdown pre code {
+    background-color: transparent;
+    padding: 0;
+    white-space: pre;
+    overflow-wrap: normal;
+}
+
+/* Markdown 표 */
+.ai-markdown table {
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    border-collapse: collapse;
+    margin: 10px 0;
+    font-size: 12px;
+    overflow-x: auto;
+}
+
+.ai-markdown th,
+.ai-markdown td {
+    border: 1px solid #D5D8CF;
+    padding: 7px 9px;
+    text-align: left;
+}
+
+.ai-markdown th {
+    background-color: #E5E9E0;
+    color: #3E4A3E;
+    font-weight: 600;
+}
+
+/* Markdown 인용문 */
+.ai-markdown blockquote {
+    border-left: 3px solid #8C9A82;
+    margin: 10px 0;
+    padding: 4px 10px;
+    background-color: #F3F4EF;
+    color: #666666;
+}
+
+/* Markdown 구분선 */
+.ai-markdown hr {
+    border: none;
+    border-top: 1px solid #D5D8CF;
+    margin: 12px 0;
+}
+
+/* Markdown 링크 */
+.ai-markdown a {
+    color: #3E4A3E;
+    text-decoration: underline;
 }
